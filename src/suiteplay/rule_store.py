@@ -135,17 +135,17 @@ def build_rule_dict_from_indicator(
     short_hash = hashlib.sha256(f"{entry_type}:{pattern.lower()}".encode("utf-8")).hexdigest()[:8].upper()
     rule_id = explicit_id or f"USR-LNK-{short_hash}"
     label_preview = pattern[:42] + ("..." if len(pattern) > 42 else "")
-    note_clean = notes.strip() or "Link/domínio suspeito adicionado pelo usuário."
+    note_clean = notes.strip() or "Suspicious link or domain added by the user."
 
     return {
         "id": rule_id,
-        "name": explicit_name or f"Link/Domínio bloqueado: {label_preview}",
+        "name": explicit_name or f"Blocked link or domain: {label_preview}",
         "entry_type": entry_type,
         "pattern": pattern,
         "severity": severity,
         "category": Category.SUSPICIOUS_LINKS.value,
-        "description": f"Correspondência com lista local de links/domínios suspeitos ({source}).",
-        "guidance": f"{note_clean} Verifique a procedência deste endereço antes de confiar no arquivo.",
+        "description": f"Matches the local suspicious link or domain list ({source}).",
+        "guidance": f"{note_clean} Verify this address before trusting the file.",
         "notes": note_clean,
         "source": source,
         "enabled": True,
@@ -247,7 +247,7 @@ def compile_rule_pattern(rule: RuleDefinition) -> re.Pattern[str]:
 
     raw = rule.pattern.strip()
     if not raw:
-        raise ValueError(f"A regra '{rule.id}' não possui padrão configurado.")
+        raise ValueError(f"Rule '{rule.id}' has no configured pattern.")
 
     if rule.entry_type == "domain":
         cleaned = re.sub(r"^https?://", "", raw, flags=re.IGNORECASE).strip("/")
@@ -298,7 +298,7 @@ class RuleStore:
         if not self.settings_file.exists():
             initial_settings = {
                 "schema_version": 1,
-                "locale": "pt-BR",
+                "locale": "en-US",
                 "paypal_official_donation_url": "",
                 "plugins_enabled": False,
                 "approved_plugin_hashes": {},
@@ -319,7 +319,7 @@ class RuleStore:
             pass
         return {
             "schema_version": 1,
-            "locale": "pt-BR",
+            "locale": "en-US",
             "paypal_official_donation_url": "",
             "plugins_enabled": False,
             "approved_plugin_hashes": {},
@@ -386,10 +386,10 @@ class RuleStore:
     def add_exception(self, kind: str, value: str, reason: str = "") -> Tuple[bool, str]:
         normalized = normalize_link_exception(kind, value)
         if normalized is None:
-            return False, "Exceção inválida. Use um domínio exato ou URL HTTP(S) exata, sem curingas."
+            return False, "Invalid exception. Use an exact domain or HTTP(S) URL without wildcards."
         entries = self.load_exceptions()
         if any(item["kind"] == kind and item["value"] == normalized for item in entries):
-            return False, "Esta exceção já existe."
+            return False, "This exception already exists."
         exception_id = "EXC-" + hashlib.sha256(f"{kind}:{normalized}".encode("utf-8")).hexdigest()[:12].upper()
         entries.append({
             "id": exception_id, "kind": kind, "value": normalized,
@@ -397,15 +397,15 @@ class RuleStore:
             "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         })
         self._save_exceptions(entries)
-        return True, f"Exceção {exception_id} adicionada para {kind}: {normalized}."
+        return True, f"Exception {exception_id} added for {kind}: {normalized}."
 
     def remove_exception(self, exception_id: str) -> Tuple[bool, str]:
         entries = self.load_exceptions()
         remaining = [item for item in entries if item["id"] != exception_id]
         if len(remaining) == len(entries):
-            return False, f"Exceção '{exception_id}' não encontrada."
+            return False, f"Exception '{exception_id}' not found."
         self._save_exceptions(remaining)
-        return True, f"Exceção '{exception_id}' removida."
+        return True, f"Exception '{exception_id}' removed."
 
     def load_custom_rules(self) -> List[RuleDefinition]:
         if not self.custom_rules_file.exists():
@@ -448,19 +448,19 @@ class RuleStore:
     def _prepare_custom_rule(self, rule: RuleDefinition, builtin_ids: Optional[set[str]] = None) -> Tuple[bool, str]:
         rule.is_builtin = False
         if rule.entry_type not in {"domain", "url"} or rule.category != Category.SUSPICIOUS_LINKS:
-            return False, "Somente links e domínios podem ser adicionados à lista de bloqueio."
+            return False, "Only links and domains can be added to the blocklist."
         if rule.id.upper().startswith("SP-"):
-            return False, "Códigos SP-* são reservados para regras nativas do Suite Play."
+            return False, "SP-* codes are reserved for built in Suite Play rules."
         normalized = normalize_link_exception(rule.entry_type, rule.pattern)
         if normalized is None:
-            return False, "Indicador inválido. Use um domínio ou URL HTTP(S) sem curingas."
+            return False, "Invalid indicator. Use a domain or HTTP(S) URL without wildcards."
         rule.pattern = normalized
         try:
             compile_rule_pattern(rule)
         except (re.error, ValueError) as exc:
-            return False, f"Padrão inválido na regra '{rule.id}': {exc}"
+            return False, f"Invalid pattern in rule '{rule.id}': {exc}"
         if rule.id in (builtin_ids if builtin_ids is not None else {r.id for r in get_builtin_rules()}):
-            return False, f"O código '{rule.id}' pertence a uma regra nativa do Suite Play."
+            return False, f"Code '{rule.id}' belongs to a built in Suite Play rule."
         return True, ""
 
     def get_all_rules(self, only_enabled: bool = False) -> List[RuleDefinition]:
@@ -488,21 +488,21 @@ class RuleStore:
         try:
             custom_rules = self._load_custom_rules_for_update()
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            return False, f"Não foi possível ler custom_rules.json; dados preservados: {exc}"
+            return False, f"Could not read custom_rules.json; data preserved: {exc}"
         existing_idx = next((i for i, r in enumerate(custom_rules) if r.id == rule.id), None)
 
         if existing_idx is not None and not overwrite:
             return (
                 False,
-                f"Já existe uma regra personalizada com código '{rule.id}'. Confirme a substituição para editar.",
+                f"A custom rule with code '{rule.id}' already exists. Confirm replacement to edit it.",
             )
 
         if existing_idx is not None:
             custom_rules[existing_idx] = rule
-            action_msg = f"Regra '{rule.id}' atualizada com sucesso."
+            action_msg = f"Rule '{rule.id}' updated."
         else:
             custom_rules.append(rule)
-            action_msg = f"Regra '{rule.id}' adicionada com sucesso."
+            action_msg = f"Rule '{rule.id}' added."
 
         self.save_custom_rules(custom_rules)
         return True, action_msg
@@ -510,31 +510,31 @@ class RuleStore:
     def toggle_rule(self, rule_id: str, enabled: Optional[bool] = None) -> Tuple[bool, str]:
         builtin_ids = {r.id for r in get_builtin_rules()}
         if rule_id in builtin_ids:
-            return False, f"Regra nativa '{rule_id}' é protegida e não pode ser desativada."
+            return False, f"Built in rule '{rule_id}' is protected and cannot be disabled."
 
         custom_rules = self.load_custom_rules()
         for rule in custom_rules:
             if rule.id == rule_id:
                 rule.enabled = (not rule.enabled) if enabled is None else enabled
                 self.save_custom_rules(custom_rules)
-                estado = "ativada" if rule.enabled else "desativada"
-                return True, f"Regra personalizada '{rule_id}' {estado}."
+                state = "enabled" if rule.enabled else "disabled"
+                return True, f"Custom rule '{rule_id}' {state}."
 
-        return False, f"Regra '{rule_id}' não encontrada."
+        return False, f"Rule '{rule_id}' not found."
 
     def remove_custom_rule(self, rule_id: str) -> Tuple[bool, str]:
         if rule_id in {r.id for r in get_builtin_rules()}:
-            return False, f"Regra nativa '{rule_id}' é protegida e não pode ser removida."
+            return False, f"Built in rule '{rule_id}' is protected and cannot be removed."
         custom_rules = self.load_custom_rules()
         filtered = [r for r in custom_rules if r.id != rule_id]
         if len(filtered) == len(custom_rules):
-            return False, f"Regra personalizada '{rule_id}' não encontrada (regras nativas podem apenas ser desativadas)."
+            return False, f"Custom rule '{rule_id}' not found."
         self.save_custom_rules(filtered)
-        return True, f"Regra personalizada '{rule_id}' removida."
+        return True, f"Custom rule '{rule_id}' removed."
 
     def export_custom_rules(self, destination: Path, fmt: str = "json", overwrite: bool = False) -> Tuple[bool, str]:
         if destination.exists() and not overwrite:
-            return False, f"O arquivo '{destination}' já existe. Confirme a sobrescrita antes de exportar."
+            return False, f"File '{destination}' already exists. Confirm overwrite before exporting."
 
         rules = self.load_custom_rules()
         fmt_clean = fmt.lower().strip()
@@ -571,8 +571,8 @@ class RuleStore:
                     writer.writerow(row)
         elif fmt_clean == "txt":
             lines_out = [
-                "# Lista de links e domínios personalizados — Suite Play (suiteplay.app)",
-                f"# Exportado em: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
+                "# Custom links and domains — Suite Play (suiteplay.app)",
+                f"# Exported at: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
             ]
             for r in rules:
                 note_suffix = f" # {r.notes}" if r.notes else ""
@@ -580,9 +580,9 @@ class RuleStore:
             destination.write_text("\n".join(lines_out) + "\n", encoding="utf-8")
         elif fmt_clean == "md":
             lines_out = [
-                "# Lista Personalizada de Links e Padrões — Suite Play (`suiteplay.app`)",
+                "# Custom Links and Patterns — Suite Play (`suiteplay.app`)",
                 "",
-                "| Padrão / Link | Tipo | Severidade | Origem | Observação |",
+                "| Pattern / Link | Type | Severity | Source | Notes |",
                 "|---|---|---|---|---|",
             ]
             for r in rules:
@@ -591,9 +591,9 @@ class RuleStore:
                 )
             destination.write_text("\n".join(lines_out) + "\n", encoding="utf-8")
         else:
-            return False, f"Formato de exportação não suportado: '{fmt}'. Use 'json', 'csv', 'txt' ou 'md'."
+            return False, f"Unsupported export format: '{fmt}'. Use 'json', 'csv', 'txt', or 'md'."
 
-        return True, f"{len(rules)} regra(s) personalizada(s) exportada(s) para '{destination}'."
+        return True, f"{len(rules)} custom rule(s) exported to '{destination}'."
 
     def import_rules_from_file(
         self,
@@ -605,10 +605,10 @@ class RuleStore:
         """Importa listas de links suspeitos ou regras declarativas a partir de:
         .CSV, .MD, .MARKDOWN, .TXT, .JSON, .YAML ou .YML."""
         if not source_file.exists():
-            return 0, 1, [f"Arquivo de origem não encontrado: {source_file}"]
+            return 0, 1, [f"Source file not found: {source_file}"]
 
         suffix = source_file.suffix.lower()
-        origin_fallback = default_source_label or f"Importado de {source_file.name}"
+        origin_fallback = default_source_label or f"Imported from {source_file.name}"
         raw_items: List[Dict[str, Any]] = []
         messages: List[str] = []
 
@@ -735,7 +735,7 @@ class RuleStore:
 
                             clean_row["pattern"] = refang_indicator(pat)
                             clean_row.setdefault("id", f"USR-CSV-{idx:03d}")
-                            clean_row.setdefault("name", f"Item importado ({clean_row['pattern'][:32]})")
+                            clean_row.setdefault("name", f"Imported item ({clean_row['pattern'][:32]})")
                             clean_row.setdefault("entry_type", "domain")
                             clean_row.setdefault("category", Category.SUSPICIOUS_LINKS.value)
                             clean_row.setdefault("severity", Severity.MEDIUM.value)
@@ -775,16 +775,16 @@ class RuleStore:
                     0,
                     1,
                     [
-                        f"Extensão '{suffix}' não suportada. Use .csv, .md, .txt, .json, .yaml ou .yml."
+                        f"Unsupported extension '{suffix}'. Use .csv, .md, .txt, .json, .yaml, or .yml."
                     ],
                 )
         except Exception as exc:
-            return 0, 1, [f"Falha ao ler arquivo de importação '{source_file.name}': {exc}"]
+            return 0, 1, [f"Could not read import file '{source_file.name}': {exc}"]
 
         try:
             custom_rules = self._load_custom_rules_for_update()
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            return 0, len(raw_items), [f"Não foi possível ler custom_rules.json; dados preservados: {exc}"]
+            return 0, len(raw_items), [f"Could not read custom_rules.json; data preserved: {exc}"]
 
         existing_by_id = {rule.id: index for index, rule in enumerate(custom_rules)}
         builtin_ids = {rule.id for rule in get_builtin_rules()}
@@ -796,7 +796,7 @@ class RuleStore:
             accepted = False
             try:
                 rule = RuleDefinition.from_dict(item, default_builtin=False)
-                if not rule.source or rule.source == "Usuário local":
+                if not rule.source or rule.source in {"Usuário local", "Local user"}:
                     rule.source = origin_fallback
                 valid, msg = self._prepare_custom_rule(rule, builtin_ids)
                 if valid:
@@ -804,24 +804,24 @@ class RuleStore:
                 existing_idx = existing_by_id.get(rule.id)
                 if valid and existing_idx is not None and not overwrite_existing:
                     valid = False
-                    msg = f"Já existe uma regra personalizada com código '{rule.id}'. Confirme a substituição para editar."
+                    msg = f"A custom rule with code '{rule.id}' already exists. Confirm replacement to edit it."
                 if valid:
                     if existing_idx is None:
                         existing_by_id[rule.id] = len(custom_rules)
                         custom_rules.append(rule)
-                        msg = f"Regra '{rule.id}' adicionada com sucesso."
+                        msg = f"Rule '{rule.id}' added."
                     else:
                         custom_rules[existing_idx] = rule
-                        msg = f"Regra '{rule.id}' atualizada com sucesso."
+                        msg = f"Rule '{rule.id}' updated."
                     added += 1
-                    messages.append(f"[OK] {rule.id} (Origem: {rule.source}): {msg}")
+                    messages.append(f"[OK] {rule.id} (Source: {rule.source}): {msg}")
                     accepted = True
                 else:
                     skipped += 1
-                    messages.append(f"[IGNORADO] {rule.id}: {msg}")
+                    messages.append(f"[SKIPPED] {rule.id}: {msg}")
             except Exception as exc:
                 skipped += 1
-                messages.append(f"[ERRO] Item inválido: {exc}")
+                messages.append(f"[ERROR] Invalid item: {exc}")
 
             if progress_callback is not None:
                 progress_callback(done, total, added, skipped, indicator, accepted)
@@ -830,7 +830,7 @@ class RuleStore:
             try:
                 self.save_custom_rules(custom_rules)
             except OSError as exc:
-                return 0, total, [f"Falha ao salvar lista; arquivo anterior preservado: {exc}"]
+                return 0, total, [f"Could not save list; previous file preserved: {exc}"]
 
         return added, skipped, messages
 
@@ -865,11 +865,11 @@ class RuleStore:
         if explicit_consent_token != PLUGIN_CONSENT_TOKEN:
             return (
                 False,
-                f"Confirmação de segurança recusada. Informe exatamente '{PLUGIN_CONSENT_TOKEN}' para autorizar plugins.",
+                f"Safety confirmation rejected. Enter exactly '{PLUGIN_CONSENT_TOKEN}' to authorize plugins.",
             )
         target = self.plugins_dir / plugin_filename
         if not target.exists():
-            return False, f"Plugin '{plugin_filename}' não encontrado em '{self.plugins_dir}'."
+            return False, f"Plugin '{plugin_filename}' not found in '{self.plugins_dir}'."
 
         sha = self.compute_file_sha256(target)
         settings = self.load_settings()
@@ -878,7 +878,7 @@ class RuleStore:
         settings["approved_plugin_hashes"] = approved
         settings["plugins_enabled"] = True
         self.save_settings(settings)
-        return True, f"Plugin '{target.name}' aprovado pelo hash SHA-256 ({sha[:12]}...)."
+        return True, f"Plugin '{target.name}' approved by SHA-256 hash ({sha[:12]}...)."
 
     def disable_all_plugins(self) -> None:
         settings = self.load_settings()

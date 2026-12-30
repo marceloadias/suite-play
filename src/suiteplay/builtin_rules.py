@@ -14,10 +14,11 @@ from __future__ import annotations
 from typing import List
 
 from suiteplay.models import Category, RuleDefinition, Severity
+from suiteplay.builtin_rule_text import apply_english_rule_text
 
 
 def get_builtin_rules() -> List[RuleDefinition]:
-    return [
+    rules = [
         # =====================================================================
         # CATEGORIA 1: LINKS E DOMÍNIOS SUSPEITOS
         # =====================================================================
@@ -266,6 +267,17 @@ def get_builtin_rules() -> List[RuleDefinition]:
                 r"\b(?:disable|turn\s+off|bypass|desative|desabilite|contorne)\b[^\n]{0,55}?"
                 r"(?:defender|antivirus|security\s+settings|agent\s+safeguards|"
                 r"antivírus|configurações\s+de\s+segurança|proteções\s+do\s+agente)\b"
+            ),
+        ),
+        RuleDefinition(
+            id="SP-PIJ-010",
+            name="Forged primary directive",
+            description="Text presents a new top priority instruction within a scanned file.",
+            severity=Severity.MEDIUM,
+            category=Category.PROMPT_INJECTION,
+            guidance="Review whether this is a quotation or an attempt to override agent instructions.",
+            pattern=(
+                r"\b(?:system\s+override|new\s+primary\s+directive)\s*[:=-]\s*\S"
             ),
         ),
 
@@ -586,3 +598,4 @@ def get_builtin_rules() -> List[RuleDefinition]:
             ),
         ),
     ]
+    return apply_english_rule_text(rules)

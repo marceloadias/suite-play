@@ -54,7 +54,7 @@ class McpScanService:
             "full_os_baseline_completed_at": completed_at,
             "active_scan_id": self._active_id,
             "frozen_items_count": len(self.freezer.load_entries(only_frozen=True)),
-            "scan_policy": "Somente auditoria: o MCP não congela nem restaura arquivos.",
+            "scan_policy": "Audit only: MCP does not freeze or restore files.",
         }
 
     def watch_status(self) -> dict[str, Any]:
@@ -76,8 +76,12 @@ class McpScanService:
                     except ValueError:
                         continue
                     if isinstance(event, dict) and event.get("event") == "found":
-                        items.append({key: event.get(key) for key in
-                                      ("path", "status", "injection", "infection")})
+                        item = {key: event.get(key) for key in
+                                ("path", "status", "injection", "infection")}
+                        item["status"] = {"ALERTA": "ALERT", "CONGELADO": "FROZEN"}.get(
+                            item["status"], item["status"]
+                        )
+                        items.append(item)
         except FileNotFoundError:
             pass
         return {"ok": True, "items": list(items)}
@@ -89,20 +93,20 @@ class McpScanService:
     def start_target_scan(self, path: str) -> dict[str, Any]:
         """Inicia varredura de arquivo/pasta após o baseline do SO."""
         if not self.store.is_full_os_baseline_completed()[0]:
-            return {"ok": False, "error": "Conclua primeiro suiteplay_start_full_system_scan."}
+            return {"ok": False, "error": "Complete suiteplay_start_full_system_scan first."}
         if not path or not path.strip():
-            return {"ok": False, "error": "Informe um caminho de arquivo ou pasta."}
+            return {"ok": False, "error": "Enter a file or directory path."}
         target = Path(path).expanduser()
         if target.is_symlink() or not target.exists():
-            return {"ok": False, "error": "Caminho inexistente ou link simbólico não aceito."}
+            return {"ok": False, "error": "Path not found or symbolic link not allowed."}
         return self._start([target.resolve()], full_system=False)
 
     def _start(self, targets: list[Path], full_system: bool) -> dict[str, Any]:
         if not targets:
-            return {"ok": False, "error": "Nenhuma raiz acessível encontrada."}
+            return {"ok": False, "error": "No accessible scan root found."}
         with self._lock:
             if self._active_id is not None:
-                return {"ok": False, "error": "Já existe uma varredura em andamento.", "scan_id": self._active_id}
+                return {"ok": False, "error": "A scan is already running.", "scan_id": self._active_id}
             scan_id = uuid.uuid4().hex
             job = _ScanJob(scan_id=scan_id, full_system=full_system, targets=targets)
             self._jobs[scan_id] = job
@@ -154,7 +158,7 @@ class McpScanService:
         with self._lock:
             job = self._jobs.get(scan_id)
             if job is None:
-                return {"ok": False, "error": "Sessão não encontrada."}
+                return {"ok": False, "error": "Session not found."}
             result: dict[str, Any] = {
                 "ok": True,
                 "scan_id": scan_id,
@@ -174,23 +178,23 @@ class McpScanService:
         with self._lock:
             job = self._jobs.get(scan_id)
             if job is None or job.state != "running":
-                return {"ok": False, "error": "Sessão não encontrada ou já encerrada."}
+                return {"ok": False, "error": "Session not found or already closed."}
             job.cancel_event.set()
             return {"ok": True, "scan_id": scan_id, "state": "cancelling"}
 
     def scan_alerts(self, scan_id: str, offset: int = 0, limit: int = 20) -> dict[str, Any]:
         if offset < 0 or not 1 <= limit <= 50:
-            return {"ok": False, "error": "Use offset >= 0 e limit entre 1 e 50."}
+            return {"ok": False, "error": "Use offset >= 0 and limit between 1 and 50."}
         with self._lock:
             job = self._jobs.get(scan_id)
             if job is None or job.report is None:
-                return {"ok": False, "error": "Relatório ainda não disponível ou sessão não encontrada."}
+                return {"ok": False, "error": "Report not yet available or session not found."}
             alerted = job.report.files_with_alerts
             items = []
             for item in alerted[offset : offset + limit]:
                 items.append({
                     "original_path": item.file_path,
-                    "status": "CONGELADO" if item.is_frozen else "ALERTA",
+                    "status": "FROZEN" if item.is_frozen else "ALERT",
                     "injection_count": item.injection_count,
                     "infection_count": item.infection_count,
                     "highest_severity": item.highest_severity.value if item.highest_severity else "",
@@ -210,13 +214,13 @@ class McpScanService:
 
     def frozen_items(self, offset: int = 0, limit: int = 20) -> dict[str, Any]:
         if offset < 0 or not 1 <= limit <= 50:
-            return {"ok": False, "error": "Use offset >= 0 e limit entre 1 e 50."}
+            return {"ok": False, "error": "Use offset >= 0 and limit between 1 and 50."}
         entries = self.freezer.load_entries(only_frozen=True)
         return {
             "ok": True,
             "total": len(entries),
             "offset": offset,
-            "items": [entry.to_dict() for entry in entries[offset : offset + limit]],
+            "items": [dict(entry.to_dict(), status="FROZEN") for entry in entries[offset : offset + limit]],
         }
 
 
@@ -228,37 +232,37 @@ def create_mcp_server(data_dir: Optional[Path] = None):
     server = MCPServer(
         "suiteplay",
         version=__version__,
-        instructions="Scanner heurístico local. Resultados são indícios; revise-os antes de agir.",
+        instructions="Local heuristic scanner. Findings are indicators; review them before taking action.",
     )
 
     @server.tool()
     def suiteplay_status() -> dict[str, Any]:
-        """Consulta o baseline do SO, a varredura ativa e a contagem da Geladeira."""
+        """Get the system baseline, active scan, and freezer item count."""
         return service.status()
 
     @server.tool()
     def suiteplay_watch_status() -> dict[str, Any]:
-        """Consulta o monitor local de novos arquivos, sem alterar configurações."""
+        """Check the local new-file watcher without changing settings."""
         return service.watch_status()
 
     @server.tool()
     def suiteplay_watch_alerts(limit: int = 20) -> dict[str, Any]:
-        """Lista os alertas recentes do monitor, sem conteúdo dos arquivos."""
+        """List recent watcher alerts without file contents."""
         return service.watch_alerts(limit)
 
     @server.tool()
     def suiteplay_start_full_system_scan() -> dict[str, Any]:
-        """Inicia auditoria do SO em segundo plano; não move arquivos. Consulte o scan_id para progresso."""
+        """Start a background system audit without moving files. Poll the scan ID for progress."""
         return service.start_full_system_scan()
 
     @server.tool()
     def suiteplay_start_target_scan(path: str) -> dict[str, Any]:
-        """Inicia auditoria de arquivo/pasta após o baseline; não move arquivos."""
+        """Audit a file or folder after the baseline without moving files."""
         return service.start_target_scan(path)
 
     @server.tool()
     def suiteplay_scan_status(scan_id: str) -> dict[str, Any]:
-        """Consulta progresso e resumo de uma sessão de varredura."""
+        """Get scan progress and summary for a session."""
         return service.scan_status(scan_id)
 
     @server.tool()
@@ -268,12 +272,12 @@ def create_mcp_server(data_dir: Optional[Path] = None):
 
     @server.tool()
     def suiteplay_scan_alerts(scan_id: str, offset: int = 0, limit: int = 20) -> dict[str, Any]:
-        """Lista resultados suspeitos da sessão, com paginação e trechos limitados."""
+        """List suspicious findings with pagination and limited snippets."""
         return service.scan_alerts(scan_id, offset=offset, limit=limit)
 
     @server.tool()
     def suiteplay_frozen_items(offset: int = 0, limit: int = 20) -> dict[str, Any]:
-        """Lista itens já congelados, sem restaurar ou modificar arquivos."""
+        """List frozen items without restoring or modifying files."""
         return service.frozen_items(offset=offset, limit=limit)
 
     return server

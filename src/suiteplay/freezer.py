@@ -41,7 +41,7 @@ class FrozenEntry:
     infection_count: int
     original_mode: int = 0
     rules_triggered: List[str] = field(default_factory=list)
-    reason: str = "Item congelado preventivamente: identificado indício de mau uso."
+    reason: str = "Preventively frozen: suspicious activity indicator detected."
     status: str = "CONGELADO"  # "CONGELADO" | "DESCONGELADO"
 
     def to_dict(self) -> Dict[str, object]:
@@ -61,7 +61,7 @@ class FrozenEntry:
             original_mode=int(raw.get("original_mode", 0)),
             rules_triggered=[str(x) for x in (raw.get("rules_triggered") or [])],  # type: ignore[union-attr]
             reason=str(
-                raw.get("reason", "Item congelado preventivamente: identificado indício de mau uso.")
+                raw.get("reason", "Preventively frozen: suspicious activity indicator detected.")
             ),
             status=str(raw.get("status", "CONGELADO")),
         )
@@ -99,7 +99,7 @@ class FreezerVault:
         try:
             data = json.loads(self.index_file.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or not isinstance(data.get("items"), list):
-                raise ValueError("Formato inválido do índice da Geladeira")
+                raise ValueError("Invalid freezer index format")
             raw_list = data["items"]
             entries = [FrozenEntry.from_dict(item) for item in raw_list if isinstance(item, dict)]
             if only_frozen:
@@ -134,7 +134,7 @@ class FreezerVault:
         try:
             resolved = target_path.resolve()
         except OSError:
-            return True, "Caminho inacessível"
+            return True, "Inaccessible path"
 
         res_str_low = str(resolved).lower()
 
@@ -146,14 +146,14 @@ class FreezerVault:
         for own_root in (*own_roots, Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()):
             try:
                 resolved.relative_to(own_root)
-                return True, "Arquivo interno protegido do Suite Play"
+                return True, "Protected internal Suite Play file"
             except ValueError:
                 pass
 
         for ext_root in self._extra_protected:
             try:
                 resolved.relative_to(ext_root)
-                return True, "Diretório protegido"
+                return True, "Protected directory"
             except ValueError:
                 pass
 
@@ -171,15 +171,15 @@ class FreezerVault:
             ]
             for wr in win_roots:
                 if wr and res_str_low.startswith(wr.lower().rstrip("\\/") + "\\"):
-                    return True, "Arquivo em pasta protegida do Windows"
+                    return True, "File in a protected Windows directory"
         elif sys.platform == "darwin":
             for mac_prefix in ("/system/", "/library/", "/usr/", "/bin/", "/sbin/", "/applications/", "/private/", "/opt/"):
                 if res_str_low.startswith(mac_prefix):
-                    return True, "Arquivo em pasta protegida do macOS"
+                    return True, "File in a protected macOS directory"
         else:
             for lin_prefix in ("/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/etc/", "/boot/", "/opt/", "/var/"):
                 if res_str_low.startswith(lin_prefix):
-                    return True, "Arquivo em pasta protegida do Linux"
+                    return True, "File in a protected Linux directory"
 
         return False, ""
 
@@ -192,9 +192,9 @@ class FreezerVault:
     ) -> Tuple[bool, str, Optional[FrozenEntry]]:
         """Congela um arquivo suspeito com cópia verificada antes de remover o original."""
         if target_path.is_symlink():
-            return False, "Link simbólico não movido por segurança.", None
+            return False, "Symbolic link was not moved for safety.", None
         if not target_path.exists() or not target_path.is_file():
-            return False, "Arquivo já não está presente no caminho original.", None
+            return False, "File is no longer at its original path.", None
 
         is_prot, prot_reason = self.is_os_or_self_protected(target_path)
         if is_prot:
@@ -204,11 +204,11 @@ class FreezerVault:
             resolved = target_path.resolve()
             original_stat = resolved.stat()
             if original_stat.st_nlink > 1:
-                return False, "Arquivo com múltiplos links físicos não movido por segurança.", None
+                return False, "File with multiple hard links was not moved for safety.", None
             size_bytes = original_stat.st_size
             sha256 = self._compute_sha256(resolved)
         except OSError as exc:
-            return False, f"Não foi possível preparar congelamento ({exc}).", None
+            return False, f"Could not prepare freezing ({exc}).", None
 
         freeze_id = f"FRZ-{uuid.uuid4().hex.upper()}"
         safe_base = "".join(c if (c.isalnum() or c in "._-") else "_" for c in resolved.name)[:60]
@@ -219,11 +219,11 @@ class FreezerVault:
             with resolved.open("rb") as source, dest_path.open("xb") as destination:
                 shutil.copyfileobj(source, destination)
             if self._compute_sha256(dest_path) != sha256:
-                raise OSError("Hash divergente após cópia para a Geladeira")
+                raise OSError("Hash mismatch after copying to the freezer")
             os.chmod(dest_path, stat.S_IREAD)
         except OSError as exc:
             dest_path.unlink(missing_ok=True)
-            return False, f"Não foi possível preparar congelamento ({exc}).", None
+            return False, f"Could not prepare freezing ({exc}).", None
 
         entry = FrozenEntry(
             freeze_id=freeze_id,
@@ -236,33 +236,33 @@ class FreezerVault:
             injection_count=injection_count,
             infection_count=infection_count,
             rules_triggered=sorted(set(rules_triggered)),
-            reason="Congelado na Geladeira Suite Play: identificado indício de mau uso / ameaça heurística.",
+            reason="Frozen in the Suite Play Freezer: suspicious activity or heuristic threat indicator.",
             status="CONGELADO",
         )
 
         try:
             entries = self.load_entries(only_frozen=False, strict=True)
         except (OSError, json.JSONDecodeError, ValueError, TypeError):
-            return False, f"Índice da Geladeira inválido; original preservado e cópia de recuperação em '{dest_path}'.", None
+            return False, f"Invalid freezer index; original preserved and recovery copy at '{dest_path}'.", None
         entries.append(entry)
         try:
             self._save_entries(entries)
         except OSError as exc:
-            return False, f"Índice não salvo; original preservado e cópia de recuperação em '{dest_path}' ({exc}).", None
+            return False, f"Index not saved; original preserved and recovery copy at '{dest_path}' ({exc}).", None
         try:
             # Verifica novamente o original antes de removê-lo; alterações concorrentes ficam intactas.
             latest_stat = resolved.stat()
             if (latest_stat.st_dev, latest_stat.st_ino, latest_stat.st_size, latest_stat.st_mtime_ns) != (
                 original_stat.st_dev, original_stat.st_ino, original_stat.st_size, original_stat.st_mtime_ns
             ) or self._compute_sha256(resolved) != sha256:
-                return False, "Original alterado durante o congelamento; cópia mantida na Geladeira.", None
+                return False, "Original changed during freezing; copy retained in the freezer.", None
             resolved.unlink()
         except OSError as exc:
-            return False, f"Cópia registrada, mas original não removido ({exc}).", None
+            return False, f"Copy registered, but original was not removed ({exc}).", None
 
         msg = (
-            f"CONGELADO [{freeze_id}]: O item suspeito '{resolved.name}' encontra-se congelado na Geladeira, "
-            "pois foi identificado mau uso."
+            f"FROZEN [{freeze_id}]: Suspicious item '{resolved.name}' was moved to the freezer "
+            "because suspicious activity was detected."
         )
         return True, msg, entry
 
@@ -274,24 +274,24 @@ class FreezerVault:
             None,
         )
         if target_entry is None:
-            return False, f"Item congelado '{freeze_id}' não encontrado na Geladeira ativa."
+            return False, f"Frozen item '{freeze_id}' not found in the active freezer."
 
         frozen_file = self.freezer_dir / target_entry.frozen_filename
         if frozen_file.parent != self.freezer_dir or frozen_file.is_symlink():
-            return False, "Registro da Geladeira inválido ou link simbólico."
+            return False, "Invalid freezer entry or symbolic link."
         if not frozen_file.exists():
-            return False, f"Arquivo físico '{target_entry.frozen_filename}' não encontrado na pasta da Geladeira."
+            return False, f"Stored file '{target_entry.frozen_filename}' not found in the freezer."
         try:
             if self._compute_sha256(frozen_file) != target_entry.sha256:
-                return False, "SHA-256 divergente; restauração bloqueada para preservar a evidência."
+                return False, "SHA-256 mismatch; restoration blocked to preserve evidence."
         except OSError as exc:
-            return False, f"Não foi possível verificar SHA-256 ({exc})."
+            return False, f"Could not verify SHA-256 ({exc})."
 
         restore_dest = (custom_restore_path or Path(target_entry.original_path)).expanduser()
         if restore_dest.exists() or restore_dest.is_symlink():
             return (
                 False,
-                f"Já existe um arquivo em '{restore_dest}'. Remova-o ou escolha outro destino antes de descongelar.",
+                f"File already exists at '{restore_dest}'. Remove it or choose another destination before restoring.",
             )
 
         try:
@@ -300,20 +300,20 @@ class FreezerVault:
                 shutil.copyfileobj(source, destination)
             if self._compute_sha256(restore_dest) != target_entry.sha256:
                 restore_dest.unlink(missing_ok=True)
-                return False, "SHA-256 divergente após restauração; item congelado preservado."
+                return False, "SHA-256 mismatch after restoration; frozen item preserved."
             if target_entry.original_mode:
                 os.chmod(restore_dest, target_entry.original_mode)
         except OSError as exc:
-            return False, f"Falha ao descongelar item '{freeze_id}': {exc}"
+            return False, f"Could not restore item '{freeze_id}': {exc}"
 
         target_entry.status = "DESCONGELADO"
         try:
             self._save_entries(entries)
         except OSError as exc:
-            return False, f"Arquivo restaurado em '{restore_dest}', mas índice não atualizado ({exc})."
+            return False, f"File restored to '{restore_dest}', but index was not updated ({exc})."
         try:
             frozen_file.chmod(stat.S_IREAD | stat.S_IWRITE)
             frozen_file.unlink()
         except OSError:
-            return True, f"Restaurado em '{restore_dest}'; cópia adicional ainda em '{frozen_file}'."
-        return True, f"Item '{freeze_id}' descongelado e restaurado em '{restore_dest}'."
+            return True, f"Restored to '{restore_dest}'; additional copy remains at '{frozen_file}'."
+        return True, f"Item '{freeze_id}' restored to '{restore_dest}'."

@@ -35,15 +35,15 @@ def main() -> int:
     # 1. Executa autoauditoria de higiene antes de empacotar
     hygiene_script = ROOT / "scripts" / "verify_security_hygiene.py"
     if hygiene_script.exists():
-        print("[1/2] Executando autoauditoria de higiene e segurança do código-fonte...")
+        print("[1/2] Running source safety checks...")
         chk = subprocess.run([sys.executable, str(hygiene_script)], cwd=str(ROOT), check=False)
         if chk.returncode != 0:
-            print("Build abortado: falha na verificação de higiene de segurança.")
+            print("Build stopped: source safety check failed.")
             return chk.returncode
 
     if importlib.util.find_spec("PyInstaller") is None:
-        print("PyInstaller não encontrado no ambiente atual.")
-        print("Instale no Python usado neste comando com: python -m pip install -e '.[dev]'")
+        print("PyInstaller is not installed in this environment.")
+        print("Install it in this Python environment with: python -m pip install -e '.[dev]'")
         return 1
 
     os_name = platform.system().lower()
@@ -70,8 +70,6 @@ def main() -> int:
         "--exclude-module",
         "unittest",
         "--collect-all",
-        "textual",
-        "--collect-all",
         "rich",
     ]
 
@@ -83,7 +81,7 @@ def main() -> int:
 
     cmd.append(str(ENTRY))
 
-    print("\n[2/2] Executando build limpo (--onedir --noupx) com PyInstaller:")
+    print("\n[2/2] Building directory package (--onedir --noupx) with PyInstaller:")
     print(" ".join(cmd))
     result = subprocess.run(cmd, cwd=str(ROOT), check=False)
     if result.returncode == 0:
@@ -102,7 +100,7 @@ def main() -> int:
         (ROOT / "dist" / "SHA256SUMS.txt").write_text(
             f"{digest.hexdigest()}  {archive.name}\n", encoding="utf-8"
         )
-        print(f"\nBuild limpo concluído: {archive}")
+        print(f"\nBuild complete: {archive}")
         print(f"SHA-256: {digest.hexdigest()}")
     return result.returncode
 

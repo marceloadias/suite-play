@@ -1,4 +1,4 @@
-"""Menu principal de texto do Suite Play, sem interface de botões."""
+"""Text command menu for the Suite Play scanner."""
 
 from __future__ import annotations
 
@@ -36,45 +36,45 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
 
     def save_report(report: ScanReport) -> None:
         formats = {"1": "csv", "2": "json", "3": "md", "4": "txt"}
-        choice = ask("Formato: 1 CSV | 2 JSON | 3 Markdown | 4 TXT [1]: ").strip() or "1"
+        choice = ask("Format: 1 CSV | 2 JSON | 3 Markdown | 4 TXT [1]: ").strip() or "1"
         suffix = formats.get(choice)
         if suffix is None:
-            console.print("Formato inválido; nenhum arquivo foi criado.")
+            console.print("Invalid format; no file was created.")
             return
-        default_name = f"tabela_suiteplay_{datetime.now():%Y%m%d_%H%M%S}.{suffix}"
-        raw = ask(f"Onde salvar? [./{default_name}]: ").strip().strip('"')
+        default_name = f"suiteplay_table_{datetime.now():%Y%m%d_%H%M%S}.{suffix}"
+        raw = ask(f"Save to [./{default_name}]: ").strip().strip('"')
         destination = Path(raw or default_name).expanduser()
         if destination.suffix.lower() != f".{suffix}":
-            console.print(f"Use um caminho terminado em .{suffix}.")
+            console.print(f"Use a path ending in .{suffix}.")
             return
-        overwrite = destination.exists() and yes(f"O arquivo {destination} já existe. Sobrescrever? [y/N] ")
+        overwrite = destination.exists() and yes(f"{destination} already exists. Overwrite? [y/N] ")
         ok, message = export_infected_summary_table(report, destination, overwrite=overwrite)
         console.print(rich_escape(message))
         if ok:
-            console.print(f"Caminho salvo: {rich_escape(str(destination.resolve()))}")
+            console.print(f"Saved to: {rich_escape(str(destination.resolve()))}")
 
     def scan() -> ScanReport | None:
         done, _ = store.is_full_os_baseline_completed()
-        console.print("1. Varredura completa do SO\n2. Arquivo ou pasta")
-        scope = ask("Escolha [1/2]: ").strip()
+        console.print("1. Full system scan\n2. File or directory")
+        scope = ask("Choose [1/2]: ").strip()
         if scope not in {"1", "2"}:
-            console.print("Escolha 1 ou 2.")
+            console.print("Choose 1 or 2.")
             return None
         if scope == "2" and not done:
-            console.print("Verificação individual bloqueada. Conclua primeiro a varredura completa do SO.")
+            console.print("Individual scans are locked. Complete a full system scan first.")
             return None
         if scope == "1":
             targets = ["--full-system"]
-            console.print("A varredura completa examina os arquivos elegíveis dos discos locais e pode demorar.")
+            console.print("The full scan checks eligible files on local drives and may take a while.")
         else:
-            target = ask("Caminho do arquivo ou pasta: ").strip().strip('"')
+            target = ask("File or directory path: ").strip().strip('"')
             if not target:
-                console.print("Informe um caminho.")
+                console.print("Enter a path.")
                 return None
             targets = [target]
-        if not yes("Iniciar varredura? [y/N] "):
+        if not yes("Start scan? [y/N] "):
             return None
-        freeze = yes("Congelar automaticamente arquivos suspeitos? [y/N] ")
+        freeze = yes("Automatically freeze suspicious files? [y/N] ")
         argv = prefix + ["scan", *targets]
         if not freeze:
             argv.append("--no-freeze")
@@ -83,20 +83,20 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
         if not captured:
             return None
         report = captured[0]
-        if yes("Salvar a tabela consolidada agora? [y/N] "):
+        if yes("Save the consolidated table now? [y/N] "):
             save_report(report)
         return report
 
     def rules() -> None:
         console.print(
-            "1. Listar regras\n2. Importar lista de bloqueio\n3. Adicionar domínio ou URL suspeita\n"
-            "4. Listar exceções\n5. Permitir domínio ou URL\n6. Remover exceção\n0. Voltar"
+            "1. List rules\n2. Import blacklist\n3. Add suspicious domain or URL\n"
+            "4. List exceptions\n5. Allow domain or URL\n6. Remove exception\n0. Back"
         )
-        choice = ask("Escolha: ").strip()
+        choice = ask("Choose: ").strip()
         if choice == "1":
             main(prefix + ["rules", "list"])
         elif choice == "2":
-            source = ask("Caminho da lista CSV, JSON, MD, TXT ou YAML: ").strip().strip('"')
+            source = ask("CSV, JSON, MD, TXT, or YAML list path: ").strip().strip('"')
             if source:
                 main(prefix + ["rules", "import", source])
         elif choice == "3":
@@ -106,25 +106,25 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
         elif choice == "4":
             main(prefix + ["exceptions", "list"])
         elif choice == "5":
-            kind = ask("Escopo exato: 1 domínio | 2 URL: ").strip()
+            kind = ask("Exact scope: 1 domain | 2 URL: ").strip()
             if kind in {"1", "2"}:
-                value = ask("Domínio ou URL: ").strip()
-                reason = ask("Motivo da exceção: ").strip()
-                if value and yes("Adicionar esta exceção? [y/N] "):
+                value = ask("Domain or URL: ").strip()
+                reason = ask("Reason for exception: ").strip()
+                if value and yes("Add this exception? [y/N] "):
                     main(prefix + ["exceptions", "add", "domain" if kind == "1" else "url", value, "--reason", reason])
         elif choice == "6":
-            exception_id = ask("ID da exceção: ").strip()
-            if exception_id and yes(f"Remover {exception_id}? [y/N] "):
+            exception_id = ask("Exception ID: ").strip()
+            if exception_id and yes(f"Remove {exception_id}? [y/N] "):
                 main(prefix + ["exceptions", "remove", exception_id])
 
     def freezer() -> None:
-        console.print("1. Listar itens congelados\n2. Descongelar por ID\n0. Voltar")
-        choice = ask("Escolha: ").strip()
+        console.print("1. List frozen items\n2. Thaw by ID\n0. Back")
+        choice = ask("Choose: ").strip()
         if choice == "1":
             main(prefix + ["freezer", "list"])
         elif choice == "2":
-            freeze_id = ask("ID do item: ").strip()
-            if freeze_id and yes(f"Restaurar {freeze_id} ao caminho original? [y/N] "):
+            freeze_id = ask("Item ID: ").strip()
+            if freeze_id and yes(f"Restore {freeze_id} to its original path? [y/N] "):
                 main(prefix + ["freezer", "thaw", freeze_id])
 
     def blacklist() -> None:
@@ -159,30 +159,28 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
                 main(prefix + ["watch", "add" if choice == "5" else "remove", path])
 
     def help_text() -> None:
-        console.print("/scan       Varrer o SO ou, após o baseline, um arquivo/pasta")
-        console.print("/rules      Administrar lista de bloqueio e exceções; visualizar regras nativas")
-        console.print("/blacklist  Adicionar, listar ou remover domínios e URLs suspeitos")
-        console.print("/freezer    Listar ou restaurar itens congelados")
-        console.print("/report     Salvar a tabela da última varredura")
-        console.print("/watch      Configurar monitoramento automático")
-        console.print("/help       Mostrar estes comandos")
-        console.print("/cls        Limpar a tela do terminal")
-        console.print("/exit       Encerrar")
-        console.print("Aliases anteriores: /regras, /geladeira, /relatorio, /ajuda, /sair")
-        console.print("Comandos diretos: suiteplay scan --full-system | suiteplay freezer list")
+        console.print("/scan       Scan the system or, after the baseline, a file or directory")
+        console.print("/rules      Manage rules and link exceptions")
+        console.print("/blacklist  Manage suspicious domains and URLs")
+        console.print("/freezer    List or restore frozen items")
+        console.print("/report     Save the latest scan table")
+        console.print("/watch      Configure continuous monitoring")
+        console.print("/help       Show these commands")
+        console.print("/cls        Clear the terminal")
+        console.print("/exit       Exit silently")
+        console.print("Direct commands: suiteplay scan --full-system | suiteplay freezer list")
 
-    console.print("Suite Play — menu de texto")
+    console.print("Suite Play Scanner — command menu")
     done, when = store.is_full_os_baseline_completed()
     console.print(
-        f"Baseline concluído em {rich_escape(when)}; varreduras individuais liberadas."
-        if done else "Baseline pendente. Execute /scan → 1 para habilitar varreduras individuais."
+        f"Baseline completed at {rich_escape(when)}; individual scans are available."
+        if done else "Baseline pending. Run /scan → 1 before scanning individual files."
     )
     help_text()
     while True:
         try:
             command = ask("suiteplay> ").strip().lower()
             if command in {"/exit", "/sair", "sair", "exit", "quit"}:
-                console.print("Até logo.")
                 return 0
             if command in {"/help", "/ajuda", "ajuda", "help", "?"}:
                 help_text()
@@ -203,11 +201,10 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
                 watch()
             elif command in {"/report", "/relatorio", "report", "relatorio"}:
                 if last_report is None:
-                    console.print("Nenhuma varredura concluída nesta sessão.")
+                    console.print("No scan has completed in this session.")
                 else:
                     save_report(last_report)
             elif command:
-                console.print("Comando desconhecido. Digite /help.")
+                console.print("Unknown command. Type /help.")
         except (EOFError, KeyboardInterrupt):
-            console.print("\nAté logo.")
             return 0

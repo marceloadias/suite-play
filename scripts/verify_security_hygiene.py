@@ -69,20 +69,20 @@ def audit_python_ast(py_file: Path) -> List[str]:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name in FORBIDDEN_IMPORTS or alias.name.split(".")[0] in FORBIDDEN_IMPORTS:
-                    issues.append(f"{py_file.name}:{node.lineno} -> Import proibido: '{alias.name}'")
+                    issues.append(f"{py_file.name}:{node.lineno} -> Forbidden import: '{alias.name}'")
 
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             if mod in FORBIDDEN_IMPORTS or mod.split(".")[0] in FORBIDDEN_IMPORTS:
-                issues.append(f"{py_file.name}:{node.lineno} -> Import proibido: 'from {mod}'")
+                issues.append(f"{py_file.name}:{node.lineno} -> Forbidden import: 'from {mod}'")
 
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in FORBIDDEN_CALLS:
-                issues.append(f"{py_file.name}:{node.lineno} -> Chamada dinâmica proibida: '{node.func.id}()'")
+                issues.append(f"{py_file.name}:{node.lineno} -> Forbidden dynamic call: '{node.func.id}()'")
             elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
                 full_call = f"{node.func.value.id}.{node.func.attr}"
                 if full_call in FORBIDDEN_ATTR_CALLS:
-                    issues.append(f"{py_file.name}:{node.lineno} -> Chamada de SO proibida: '{full_call}()'")
+                    issues.append(f"{py_file.name}:{node.lineno} -> Forbidden OS call: '{full_call}()'")
 
     return issues
 
@@ -106,9 +106,9 @@ def run_os_antivirus_check(target_dir: Path) -> int:
     if os_name == "windows":
         mpcmd = find_windows_defender_cli()
         if mpcmd is None:
-            print("[AV-SO] Microsoft Defender CLI (MpCmdRun.exe) não localizado neste host; etapa ignorada.")
+            print("[OS AV] Microsoft Defender CLI (MpCmdRun.exe) not found; check skipped.")
             return 0
-        print(f"[AV-SO] Executando verificação oficial do Microsoft Defender sobre '{target_dir}'...")
+        print(f"[OS AV] Running Microsoft Defender scan on '{target_dir}'...")
         proc = subprocess.run(
             [str(mpcmd), "-Scan", "-ScanType", "3", "-File", str(target_dir)],
             capture_output=True,
@@ -117,24 +117,24 @@ def run_os_antivirus_check(target_dir: Path) -> int:
         )
         print(proc.stdout.strip())
         if proc.returncode != 0:
-            print("[ERRO AV-SO] O Microsoft Defender sinalizou um problema:", proc.stderr.strip())
+            print("[OS AV ERROR] Microsoft Defender returned a problem:", proc.stderr.strip())
             return 1
-        print("[OK AV-SO] Microsoft Defender aprovou 100% dos arquivos (0 ameaças encontradas)!")
+        print("[OK OS AV] Microsoft Defender command completed without reported threats.")
         return 0
 
     clamscan = shutil.which("clamscan")
     if clamscan:
-        print(f"[AV-SO] Executando ClamAV sobre '{target_dir}'...")
+        print(f"[OS AV] Running ClamAV on '{target_dir}'...")
         proc = subprocess.run([clamscan, "-r", str(target_dir)], capture_output=True, text=True, check=False)
         print(proc.stdout.strip())
         return proc.returncode
 
-    print(f"[AV-SO] Nenhum scanner CLI nativo detectado em {os_name} (ClamAV opcional não instalado).")
+    print(f"[OS AV] No supported CLI antivirus found on {os_name}; check skipped.")
     return 0
 
 
 def main() -> int:
-    print("=== Suite Play (suiteplay.app) — Verificação de Higiene e Conformidade com SOs ===")
+    print("=== Suite Play Scanner (suiteplay.app) - Source Safety Check ===")
 
     # 1. Auditoria AST
     all_ast_issues: List[str] = []
@@ -143,11 +143,11 @@ def main() -> int:
         all_ast_issues.extend(audit_python_ast(pyf))
 
     if all_ast_issues:
-        print("\n[FALHA AST] Foram encontradas construções proibidas no núcleo do Suite Play:")
+        print("\n[AST FAILED] Forbidden constructs found in Suite Play core:")
         for item in all_ast_issues:
             print(f"  - {item}")
         return 1
-    print(f"[OK AST] {len(py_files)} módulos auditados: ZERO chamadas de execução, shell, rede ou eval/exec.")
+    print(f"[OK AST] {len(py_files)} modules checked: no forbidden execution, shell, network, or dynamic calls.")
 
     # 2. Auto-varredura (Self-Scan) do próprio código-fonte
     sys.path.insert(0, str(ROOT / "src"))
@@ -156,12 +156,12 @@ def main() -> int:
     scanner = SkillScanner()
     report = scanner.scan_targets([SRC_DIR])
     if report.files_with_alerts:
-        print("\n[FALHA SELF-SCAN] O próprio código do Suite Play acionou regras heurísticas:")
+        print("\n[SELF-SCAN FAILED] Suite Play source triggered heuristic rules:")
         for f_res in report.files_with_alerts:
             for fn in f_res.findings:
                 print(f"  - {Path(f_res.file_path).name}:{fn.line_number} [{fn.rule_id}] {fn.snippet}")
         return 1
-    print(f"[OK SELF-SCAN] {len(report.examined_files)} arquivos internos verificados pelo Suite Play: ZERO alertas.")
+    print(f"[OK SELF-SCAN] {len(report.examined_files)} internal files scanned: no alerts.")
 
     # 3. Verificação com Antivírus do Sistema Operacional (quando solicitado com --os-scan)
     if "--os-scan" in sys.argv:
@@ -169,7 +169,7 @@ def main() -> int:
         if rc != 0:
             return rc
 
-    print("\n[APROVADO] O Suite Play está limpo, transparente e em conformidade de segurança.")
+    print("\n[COMPLETE] Source safety checks passed.")
     return 0
 
 

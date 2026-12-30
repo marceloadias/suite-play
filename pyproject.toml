@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "suite-play"
 version = "0.1.0"
-description = "Suite Play — Suíte de proteção local e open source para skills, IAs e arquivos .MD em busca de links suspeitos e padrões de prompt injection."
+description = "Suite Play Scanner — local open source scanner for suspicious links and prompt injection in skills and text files."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 authors = [
     { name = "Marcelo A Dias (Marcelo Augusto Dias)", email = "marcelo_augustodias@hotmail.com" }
 ]
-keywords = ["security", "suite-play", "prompt-injection", "skills", "ai-security", "markdown", "scanner", "heuristics", "cli", "tui"]
+keywords = ["security", "suite-play", "prompt-injection", "skills", "ai-security", "markdown", "scanner", "heuristics", "cli"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -28,7 +28,6 @@ classifiers = [
 ]
 dependencies = [
     "rich>=13.7.0",
-    "textual>=0.70.0",
     "PyYAML>=6.0.1",
 ]
 
@@ -40,6 +39,7 @@ mcp = [
 dev = [
     "pytest>=8.0.0",
     "pyinstaller>=6.0.0",
+    "textual>=0.70.0",
 ]
 
 [project.urls]

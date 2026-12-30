@@ -40,8 +40,9 @@ def test_cli_baseline_then_freeze_export_and_thaw(tmp_path: Path, monkeypatch, c
     assert main(["--data-dir", str(data_dir), "--progress-log", str(progress_log),
                  "scan", "--full-system", "--no-freeze"]) == 0
     baseline_output = capsys.readouterr().out
-    assert "Progresso:" in baseline_output and "100% (2/2)" in baseline_output
-    assert "[ALERTA]" in baseline_output
+    assert "Progress:" in baseline_output and "100% (2/2)" in baseline_output
+    assert "[ALERT]" in baseline_output
+    assert "Esc to stop" not in baseline_output
     events = [json.loads(line) for line in progress_log.read_text(encoding="utf-8").splitlines()]
     assert any(e["event"] == "summary" and e["examined"] == 2 and e["alerts"] == 1 for e in events)
     assert [e["path"] for e in events if e["event"] == "found"] == [str(suspicious)]
@@ -51,14 +52,14 @@ def test_cli_baseline_then_freeze_export_and_thaw(tmp_path: Path, monkeypatch, c
     csv_path = tmp_path / "tabela.csv"
     assert main(["--data-dir", str(data_dir), "scan", str(suspicious), "--save-table", str(csv_path)]) == 0
     frozen_output = capsys.readouterr().out
-    assert "[CONGELADO]" in frozen_output
+    assert "[FROZEN]" in frozen_output
     assert not suspicious.exists()
     entries = FreezerVault(data_dir=data_dir).load_entries(only_frozen=True)
     assert len(entries) == 1
     assert entries[0].original_path == str(suspicious.resolve())
     with csv_path.open(encoding="utf-8-sig", newline="") as fh:
         rows = list(csv.DictReader(fh))
-    assert rows[0]["status_geladeira"] == "CONGELADO"
+    assert rows[0]["freezer_status"] == "FROZEN"
     assert main(["--data-dir", str(data_dir), "freezer", "thaw", entries[0].freeze_id]) == 0
     assert suspicious.read_text(encoding="utf-8") == original
 

@@ -1,7 +1,5 @@
 # UTF-8
-# Metadados oficiais de versão PE para Windows (VSVersionInfo).
-# Executáveis Windows sem metadados claros de produto/autor recebem penalidade
-# severa em motores heurísticos/ML (Microsoft Defender / SmartScreen).
+# Windows PE version metadata (VSVersionInfo).
 
 VSVersionInfo(
   ffi=FixedFileInfo(
@@ -18,13 +16,13 @@ VSVersionInfo(
     StringFileInfo(
       [
         StringTable(
-          '041604B0',
+          '040904B0',
           [
-            StringStruct('CompanyName', 'Marcelo Augusto Dias (suiteplay.app)'),
-            StringStruct('FileDescription', 'Suite Play - Suite de protecao local para skills, IAs e .MD'),
+            StringStruct('CompanyName', 'Marcelo A Dias (suiteplay.app)'),
+            StringStruct('FileDescription', 'Suite Play Scanner - Local security scanner for skills and text files'),
             StringStruct('FileVersion', '0.1.0'),
             StringStruct('InternalName', 'suiteplay'),
-            StringStruct('LegalCopyright', 'Copyright (c) 2026 Marcelo Augusto Dias. Licenca MIT.'),
+            StringStruct('LegalCopyright', 'Copyright (c) 2026 Marcelo A Dias. MIT License. suiteplay.app.'),
             StringStruct('OriginalFilename', 'suiteplay.exe'),
             StringStruct('ProductName', 'Suite Play'),
             StringStruct('ProductVersion', '0.1.0')
@@ -32,6 +30,6 @@ VSVersionInfo(
         )
       ]
     ),
-    VarFileInfo([VarStruct('Translation', [1046, 1200])])
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
 )

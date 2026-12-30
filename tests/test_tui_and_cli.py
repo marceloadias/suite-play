@@ -32,7 +32,7 @@ def test_windows_cli_scan_with_cp1252_pipe(tmp_path: Path) -> None:
     )
     assert completed.returncode == 0, completed.stderr.decode("utf-8", errors="replace")
     output = completed.stdout.decode("utf-8")
-    assert "Etapa 1/2" in output and "Etapa 2/2" in output
+    assert "Stage 1/2" in output and "Stage 2/2" in output
     assert "amostra.md" in output
 
 
@@ -64,7 +64,7 @@ def test_tui_full_scan_progress_visible_in_small_terminal(tmp_path: Path, monkey
             assert app.current_report is not None
             assert app.current_report.total_examined_count == 1
             assert app.query_one("#live-audit-log", RichLog).lines
-            assert "CONCLUÍDA" in str(app.query_one("#live-current-line", Static).render())
+            assert "Scan COMPLETE" in str(app.query_one("#live-current-line", Static).render())
             assert RuleStore(data_dir=data_dir).is_full_os_baseline_completed()[0]
             assert not app.query_one("#btn-start-scan").disabled
             assert (sample_dir / "clean.md").exists()

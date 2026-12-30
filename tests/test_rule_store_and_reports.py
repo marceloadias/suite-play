@@ -34,7 +34,7 @@ def test_custom_domain_rule_and_safe_no_overwrite(tmp_path: Path) -> None:
 
     ok2, msg2 = store.add_or_update_custom_rule(rule, overwrite=False)
     assert ok2 is False
-    assert "Já existe" in msg2
+    assert "already exists" in msg2
 
     sample = tmp_path / "teste.md"
     sample.write_text("Acesse https://sub.coletor-secreto.exemplo.br/api/v1", encoding="utf-8")

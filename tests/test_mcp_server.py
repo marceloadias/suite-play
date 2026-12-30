@@ -54,7 +54,7 @@ def test_mcp_service_baseline_and_audit_only(tmp_path: Path, monkeypatch: pytest
     assert _wait_for_scan(service, target_id)["state"] == "completed"
     alerts = service.scan_alerts(target_id)
     assert alerts["total"] == 1
-    assert alerts["items"][0]["status"] == "ALERTA"
+    assert alerts["items"][0]["status"] == "ALERT"
     assert "snippet" not in alerts["items"][0]["findings"][0]
     assert "matched_text" not in alerts["items"][0]["findings"][0]
     assert service.scan_alerts(target_id, limit=51)["ok"] is False

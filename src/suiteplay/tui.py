@@ -116,28 +116,28 @@ class PathPickerModal(ModalScreen[Optional[Path]]):
         self.selected_path: Optional[Path] = self.start_dir if select_directory else None
 
     def compose(self) -> ComposeResult:
-        title = "Escolher Pasta" if self.select_directory else "Escolher Arquivo"
+        title = "Choose Folder" if self.select_directory else "Choose File"
         with Vertical(id="picker-dialog"):
             yield Label(f"[b]{title}[/b]")
             yield Input(value=str(self.start_dir), id="picker-root-input")
             yield DirectoryTree(str(self.start_dir), id="picker-tree")
-            yield Label(f"Selecionado: {self.selected_path or '(selecione um item)'}", id="picker-selected")
+            yield Label(f"Selected: {self.selected_path or '(select an item)'}", id="picker-selected")
             with Horizontal(id="picker-buttons"):
-                yield Button("Subir (..)", id="btn-picker-up")
-                yield Button("Cancelar", id="btn-picker-cancel", variant="warning")
-                yield Button("Confirmar", id="btn-picker-confirm", variant="success")
+                yield Button("Up (..)", id="btn-picker-up")
+                yield Button("Cancel", id="btn-picker-cancel", variant="warning")
+                yield Button("Confirm", id="btn-picker-confirm", variant="success")
 
     @on(DirectoryTree.DirectorySelected, "#picker-tree")
     def handle_dir_selected(self, event: DirectoryTree.DirectorySelected) -> None:
         if self.select_directory:
             self.selected_path = Path(event.path)
-            self.query_one("#picker-selected", Label).update(f"Pasta: {self.selected_path}")
+            self.query_one("#picker-selected", Label).update(f"Folder: {self.selected_path}")
 
     @on(DirectoryTree.FileSelected, "#picker-tree")
     def handle_file_selected(self, event: DirectoryTree.FileSelected) -> None:
         fpath = Path(event.path)
         self.selected_path = fpath.parent if self.select_directory else fpath
-        self.query_one("#picker-selected", Label).update(f"Selecionado: {self.selected_path}")
+        self.query_one("#picker-selected", Label).update(f"Selected: {self.selected_path}")
 
     @on(Button.Pressed, "#btn-picker-up")
     def handle_up(self) -> None:
@@ -197,11 +197,11 @@ class ConfirmOverwriteModal(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="confirm-box"):
-            yield Label("[b]Confirmação[/b]")
+            yield Label("[b]Confirmation[/b]")
             yield Static(self.message)
             with Horizontal(id="confirm-actions"):
-                yield Button("Cancelar", id="btn-confirm-no")
-                yield Button("Confirmar", id="btn-confirm-yes", variant="warning")
+                yield Button("Cancel", id="btn-confirm-no")
+                yield Button("Confirm", id="btn-confirm-yes", variant="warning")
 
     @on(Button.Pressed, "#btn-confirm-no")
     def on_no(self) -> None:
@@ -220,10 +220,10 @@ class SuitePlayApp(App[None]):
 
     # priority=True garante que ESC pare o scanner mesmo se o foco estiver em um Input ou Tabela!
     BINDINGS = [
-        Binding("escape", "cancel_scan", "Parar Scanner (ESC)", priority=True),
-        Binding("f5", "start_scan", "Varrer Seleção (F5)"),
-        Binding("f6", "start_full_system_scan", "Varrer SO Inteiro (F6)"),
-        Binding("ctrl+q", "quit", "Sair"),
+        Binding("escape", "cancel_scan", "Stop Scan", priority=True),
+        Binding("f5", "start_scan", "Scan Selection"),
+        Binding("f6", "start_full_system_scan", "Scan System"),
+        Binding("ctrl+q", "quit", "Exit"),
     ]
 
     CSS = """
@@ -337,31 +337,31 @@ class SuitePlayApp(App[None]):
                     with Horizontal(classes="row"):
                         yield Input(
                             value=self.initial_target,
-                            placeholder="Deixe vazio para varrer o SO inteiro ou informe pasta/arquivos...",
+                            placeholder="Leave blank to scan the system, or enter a file or folder...",
                             id="target-input",
                         )
-                        yield Button("Pasta", id="btn-pick-folder", variant="primary")
-                        yield Button("Arquivo", id="btn-pick-file")
+                        yield Button("Folder", id="btn-pick-folder", variant="primary")
+                        yield Button("File", id="btn-pick-file")
                     with Horizontal(classes="row"):
-                        yield Button("F5 Seleção", id="btn-start-scan", variant="success")
-                        yield Button("F6 Varrer SO", id="btn-full-system-scan", variant="warning")
-                        yield Button("ESC Parar", id="btn-cancel-scan", variant="error", disabled=True)
-                        yield Checkbox("Geladeira auto", value=True, id="chk-auto-freeze")
-                    with Collapsible(title="Opções e exportação", collapsed=True, id="scan-options"):
+                        yield Button("F5 Scan Selection", id="btn-start-scan", variant="success")
+                        yield Button("F6 Scan System", id="btn-full-system-scan", variant="warning")
+                        yield Button("Stop Scan", id="btn-cancel-scan", variant="error", disabled=True)
+                        yield Checkbox("Auto Freeze", value=True, id="chk-auto-freeze")
+                    with Collapsible(title="Options and export", collapsed=True, id="scan-options"):
                         with Horizontal(classes="row"):
-                            yield Checkbox("Subpastas", value=True, id="chk-subfolders")
-                            yield Checkbox("Ignorar .git/node_modules/.venv", value=True, id="chk-ignore-dirs")
-                            yield Label("MB(0=tudo):")
+                            yield Checkbox("Subfolders", value=True, id="chk-subfolders")
+                            yield Checkbox("Ignore .git/node_modules/.venv", value=True, id="chk-ignore-dirs")
+                            yield Label("MB (0=all):")
                             yield Input(value="0", id="inp-max-mb", classes="small-input")
-                            yield Label("Profund.:")
+                            yield Label("Max depth:")
                             yield Input(value="25", id="inp-max-depth", classes="small-input")
                         with Horizontal(classes="row"):
                             yield Button("JSON", id="btn-export-json", disabled=True)
                             yield Button("CSV", id="btn-export-csv", disabled=True)
-                            yield Button("Tabela CSV", id="btn-table-csv", disabled=True)
-                            yield Button("Tabela JSON", id="btn-table-json", disabled=True)
-                            yield Button("Tabela MD", id="btn-table-md", disabled=True)
-                            yield Button("Tabela TXT", id="btn-table-txt", disabled=True)
+                            yield Button("Table CSV", id="btn-table-csv", disabled=True)
+                            yield Button("Table JSON", id="btn-table-json", disabled=True)
+                            yield Button("Table MD", id="btn-table-md", disabled=True)
+                            yield Button("Table TXT", id="btn-table-txt", disabled=True)
 
                 # TOPO FIXO: Inventário por tipo + Resultados aparecendo em tempo real
                 with Horizontal(id="top-fixed-split"):
@@ -371,11 +371,11 @@ class SuitePlayApp(App[None]):
                         with Horizontal(id="filter-bar"):
                             yield Select(
                                 [
-                                    ("Severidade: Todas", "all"),
-                                    ("Alta", Severity.HIGH.value),
-                                    ("Média", Severity.MEDIUM.value),
-                                    ("Baixa", Severity.LOW.value),
-                                    ("Informativa", Severity.INFO.value),
+                                    ("Severity: All", "all"),
+                                    ("High", Severity.HIGH.value),
+                                    ("Medium", Severity.MEDIUM.value),
+                                    ("Low", Severity.LOW.value),
+                                    ("Info", Severity.INFO.value),
                                 ],
                                 value="all",
                                 allow_blank=False,
@@ -383,31 +383,31 @@ class SuitePlayApp(App[None]):
                             )
                             yield Select(
                                 [
-                                    ("Categoria: Todas", "all"),
-                                    ("Links Suspeitos", Category.SUSPICIOUS_LINKS.value),
+                                    ("Category: All", "all"),
+                                    ("Suspicious Links", Category.SUSPICIOUS_LINKS.value),
                                     ("Prompt Injection", Category.PROMPT_INJECTION.value),
-                                    ("Credenciais/.env", Category.CREDENTIAL_ACCESS.value),
-                                    ("Execução/Download", Category.COMMAND_EXECUTION.value),
-                                    ("Ofuscação", Category.OBFUSCATION.value),
-                                    ("Caminhos Sensíveis", Category.SENSITIVE_REFS.value),
-                                    ("Personalizadas", Category.CUSTOM.value),
+                                    ("Credentials/.env", Category.CREDENTIAL_ACCESS.value),
+                                    ("Execution/Download", Category.COMMAND_EXECUTION.value),
+                                    ("Obfuscation", Category.OBFUSCATION.value),
+                                    ("Sensitive Paths", Category.SENSITIVE_REFS.value),
+                                    ("Custom", Category.CUSTOM.value),
                                 ],
                                 value="all",
                                 allow_blank=False,
                                 id="sel-filter-category",
                             )
-                            yield Input(placeholder="Filtrar resultado por arquivo...", id="filter-name-input")
+                            yield Input(placeholder="Filter findings by file...", id="filter-name-input")
                         yield DataTable(id="alerts-table", cursor_type="row")
                         yield DataTable(id="summary-table", cursor_type="row")
                         yield Static(
-                            "Detecções heurísticas são indícios para revisão humana (selecione um alerta acima para ver o trecho).",
+                            "Heuristic findings require human review (select an alert above to see its snippet).",
                             id="finding-detail-bar",
                         )
 
                 # ABAIXO: Scanner correndo linha por linha (memória limitada a 250 linhas visíveis)
                 with Vertical(id="bottom-scanner-box"):
                     yield Static(
-                        "$ pronto — F5 varre a pasta/arquivo selecionado | F6 varre o SO inteiro em background | ESC para a qualquer momento",
+                        "$ ready — F5 scans the selected file or folder | F6 scans the system",
                         id="live-current-line",
                     )
                     yield RichLog(
@@ -418,22 +418,22 @@ class SuitePlayApp(App[None]):
                         markup=True,
                     )
 
-            with TabPane("🧊 Geladeira", id="tab-freezer"):
+            with TabPane("🧊 Freezer", id="tab-freezer"):
                 yield DataTable(id="freezer-table", cursor_type="row")
-                yield Button("Descongelar selecionado", id="btn-thaw")
+                yield Button("Restore selected", id="btn-thaw")
 
             # ABA 2: REGRAS E IMPORTAÇÃO DE LINKS (CSV, MD, TXT, JSON)
-            with TabPane("Regras e Links", id="tab-rules"):
+            with TabPane("Rules and Links", id="tab-rules"):
                 with Vertical(id="rules-container"):
                     yield DataTable(id="rules-table", cursor_type="row")
                     with VerticalScroll(id="rule-form"):
-                        yield Label(f"[b]Regras e Links Suspeitos[/b] ({self.rule_store.data_dir})")
+                        yield Label(f"[b]Rules and Suspicious Links[/b] ({self.rule_store.data_dir})")
                         with Horizontal(classes="row"):
-                            yield Input(placeholder="Código (USR-001)", id="rule-id")
-                            yield Input(placeholder="Nome curto", id="rule-name")
+                            yield Input(placeholder="Code (USR-001)", id="rule-id")
+                            yield Input(placeholder="Short name", id="rule-name")
                             yield Select(
                                 [
-                                    ("Domínio", "domain"),
+                                    ("Domain", "domain"),
                                     ("URL", "url"),
                                 ],
                                 value="domain",
@@ -442,74 +442,74 @@ class SuitePlayApp(App[None]):
                             )
                             yield Select(
                                 [
-                                    ("Alta", Severity.HIGH.value),
-                                    ("Média", Severity.MEDIUM.value),
-                                    ("Baixa", Severity.LOW.value),
-                                    ("Informativa", Severity.INFO.value),
+                                    ("High", Severity.HIGH.value),
+                                    ("Medium", Severity.MEDIUM.value),
+                                    ("Low", Severity.LOW.value),
+                                    ("Info", Severity.INFO.value),
                                 ],
                                 value=Severity.HIGH.value,
                                 allow_blank=False,
                                 id="rule-severity",
                             )
                         with Horizontal(classes="row"):
-                            yield Input(placeholder="Domínio, URL ou padrão", id="rule-pattern")
-                            yield Input(placeholder="Origem", value="Usuário local", id="rule-source")
+                            yield Input(placeholder="Domain, URL, or pattern", id="rule-pattern")
+                            yield Input(placeholder="Source", value="Local user", id="rule-source")
                         with Horizontal(classes="row"):
-                            yield Input(placeholder="Motivo", id="rule-desc")
-                            yield Input(placeholder="Observação", id="rule-notes")
+                            yield Input(placeholder="Reason", id="rule-desc")
+                            yield Input(placeholder="Notes", id="rule-notes")
                         with Horizontal(classes="row"):
-                            yield Button("Salvar Regra", id="btn-rule-save", variant="success")
-                            yield Button("Ativar/Desativar", id="btn-rule-toggle", variant="warning")
-                            yield Button("Remover", id="btn-rule-delete", variant="error")
+                            yield Button("Save Rule", id="btn-rule-save", variant="success")
+                            yield Button("Enable/Disable", id="btn-rule-toggle", variant="warning")
+                            yield Button("Remove", id="btn-rule-delete", variant="error")
 
-                        yield Label("[b]Importar indicadores de links/domínios suspeitos (.CSV, .MD, .TXT, .JSON, .YAML)[/b]")
+                        yield Label("[b]Import suspicious link and domain indicators (.CSV, .MD, .TXT, .JSON, .YAML)[/b]")
                         with Horizontal(classes="row"):
                             yield Input(
-                                placeholder="Arquivo .csv, .md, .txt, .json ou .yaml...",
+                                placeholder="File .csv, .md, .txt, .json, or .yaml...",
                                 id="rule-io-path",
                             )
-                            yield Button("Escolher Lista", id="btn-pick-rule-file")
-                            yield Button("Carregar Links", id="btn-rule-import", variant="primary")
+                            yield Button("Choose List", id="btn-pick-rule-file")
+                            yield Button("Load Links", id="btn-rule-import", variant="primary")
                         with Horizontal(classes="row"):
-                            yield Button("Exportar JSON", id="btn-rule-export-json")
-                            yield Button("Exportar CSV", id="btn-rule-export-csv")
-                            yield Button("Exportar TXT", id="btn-rule-export-txt")
-                            yield Button("Exportar MD", id="btn-rule-export-md")
+                            yield Button("Export JSON", id="btn-rule-export-json")
+                            yield Button("Export CSV", id="btn-rule-export-csv")
+                            yield Button("Export TXT", id="btn-rule-export-txt")
+                            yield Button("Export MD", id="btn-rule-export-md")
 
             # ABA 3: SOBRE E DOAÇÃO PAYPAL
-            with TabPane("Sobre", id="tab-about"):
+            with TabPane("About", id="tab-about"):
                 with VerticalScroll(id="about-scroll"):
                     yield Markdown(self._build_about_markdown())
                     with Vertical(id="paypal-box"):
                         yield Label(f"[b]{__author_credit__}[/b]")
                         yield Static(
-                            f"Doação oficial via PayPal: {__donation_email__} (nenhum dado financeiro é coletado no app)."
+                            f"Official PayPal donation: {__donation_email__} (no financial data is collected by the scanner)."
                         )
                         with Horizontal(classes="row"):
-                            yield Button("Doar com PayPal", id="btn-donate-paypal", variant="success")
+                            yield Button("Donate with PayPal", id="btn-donate-paypal", variant="success")
                             yield Input(value=self._get_paypal_url(), id="paypal-url-preview")
 
         yield Static(
-            f"{__author_credit__}  |  {__domain__}  |  ESC: Parar Imediatamente  •  F5: Varrer Pasta  •  F6: SO Inteiro (BG)",
+            f"{__author_credit__}  |  {__domain__}  |  F5: Scan Selection  •  F6: Scan System",
             id="app-footer-bar",
         )
 
     def on_mount(self) -> None:
         inv = self.query_one("#inventory-table", DataTable)
-        inv.add_columns("Tipo no SO", "Encontr.", "Analis.", "Limpos", "Alertas", "Inj/Inf")
+        inv.add_columns("System File Type", "Found", "Scanned", "Clean", "Alerts", "Inj/Inf")
         self._render_inventory_table(create_empty_group_stats())
 
         self.query_one("#alerts-table", DataTable).add_columns(
-            "Arquivo", "Linha", "Tipo", "Severidade", "Regra", "Trecho"
+            "File", "Line", "Type", "Severity", "Rule", "Snippet"
         )
         self.query_one("#summary-table", DataTable).add_columns(
-            "Arquivo original", "Status", "Injection", "Infection", "Severidade máx.", "Regras"
+            "Original file", "Status", "Injection", "Infection", "Max severity", "Rules"
         )
-        self.query_one("#freezer-table", DataTable).add_columns("ID", "Arquivo original", "SHA-256", "Data")
+        self.query_one("#freezer-table", DataTable).add_columns("ID", "Original file", "SHA-256", "Date")
         self._refresh_freezer_table()
         self._refresh_baseline_controls()
         self.query_one("#rules-table", DataTable).add_columns(
-            "Ativa", "Código", "Origem", "Tipo", "Severidade", "Nome", "Data"
+            "Enabled", "Code", "Source", "Type", "Severity", "Name", "Date"
         )
         self._refresh_rules_table()
 
@@ -518,8 +518,8 @@ class SuitePlayApp(App[None]):
         for control in ("#target-input", "#btn-pick-folder", "#btn-pick-file", "#btn-start-scan"):
             self.query_one(control).disabled = self._scanning or not done
         message = (
-            f"🔓 Baseline {when}: F5 liberado."
-            if done else "🔒 F5 bloqueado: conclua F6 para liberar arquivos/pastas."
+            f"🔓 Baseline {when}: F5 available."
+            if done else "🔒 F5 locked: complete F6 before scanning files or folders."
         )
         self.query_one("#app-footer-bar", Static).update(message)
         if not self._scanning and self.current_report is None:
@@ -539,7 +539,7 @@ class SuitePlayApp(App[None]):
             return
         item = entries[idx]
         self.push_screen(
-            ConfirmOverwriteModal(f"Restaurar {item.freeze_id} para {item.original_path}?"),
+            ConfirmOverwriteModal(f"Restore {item.freeze_id} to {item.original_path}?"),
             lambda yes: self._thaw_selected(item.freeze_id) if yes else None,
         )
 
@@ -552,14 +552,14 @@ class SuitePlayApp(App[None]):
         inv = self.query_one("#inventory-table", DataTable)
         inv.clear()
         short_labels = {
-            "skills_ai": "Skills & IA (SKILL/AGENTS...)",
+            "skills_ai": "Skills (SKILL/AGENTS...)",
             ".md": "Markdown (.md)",
-            ".txt": "Texto (.txt)",
+            ".txt": "Text (.txt)",
             ".yaml/.yml": "YAML (.yaml / .yml)",
             ".json": "JSON (.json)",
             ".py": "Python (.py)",
             ".js/.ts": "JS / TS (.js / .ts)",
-            "outros": "Outros scripts/configs",
+            "outros": "Other scripts/configs",
         }
         tot_found = tot_scan = tot_clean = tot_alert = tot_inj = tot_inf = 0
         for key, _ in FILE_GROUP_ORDER:
@@ -579,7 +579,7 @@ class SuitePlayApp(App[None]):
                 f"{st.injections}/{st.infections}",
             )
         inv.add_row(
-            "TOTAL NO ESCOPO",
+            "TOTAL IN SCOPE",
             str(tot_found),
             str(tot_scan),
             str(tot_clean),
@@ -596,12 +596,12 @@ class SuitePlayApp(App[None]):
 
 *{__app_tagline__}* — **{__author_credit__}**
 
-- **Licença:** {__license__} | **Site:** {__website__} | **Dados locais:** `{self.rule_store.data_dir}`
-- **Fluxo em Etapas com Economia de Memória:**
-  1. Mapeia no sistema operacional todos os arquivos elegíveis (`.md`, `.txt`, `.yaml`, `.yml`, `.json`, `.py`, `.js`, `.ts`, `SKILL.md`, `AGENTS.md`, `.cursorrules`...).
-  2. Mantém a tabela fixa no topo atualizando contagens e resultados ao vivo enquanto o scanner corre abaixo linha por linha.
-  3. Pode ser interrompido a qualquer momento pressionando **ESC**.
-- **Segurança:** 100% offline, sem IA, sem enviar arquivos para a internet e sem executar conteúdo analisado.
+- **License:** {__license__} | **Site:** {__website__} | **Local data:** `{self.rule_store.data_dir}`
+- **Memory efficient scan:**
+  1. Map eligible files across the operating system (`.md`, `.txt`, `.yaml`, `.yml`, `.json`, `.py`, `.js`, `.ts`, `SKILL.md`, `AGENTS.md`, `.cursorrules`...).
+  2. Update inventory and findings while scanning files line by line.
+  3. Press **Esc** to stop a scan at any time.
+- **Safety:** Fully offline scanning. Scanned content is never run or sent over the internet.
 """
 
     @on(Button.Pressed, "#btn-pick-folder")
@@ -641,9 +641,9 @@ class SuitePlayApp(App[None]):
         roots = get_system_scan_roots()
         roots_str = ", ".join(str(r) for r in roots)
         msg = (
-            f"Varrer o SISTEMA INTEIRO ({roots_str}) em background?\n\n"
-            "• Etapa 1 mapeia os arquivos no SO e Etapa 2 varre linha por linha (demora mais tempo).\n"
-            "• Resultados sobem na tabela fixa acima em tempo real. Pressione ESC a qualquer momento para parar."
+            f"Scan the ENTIRE SYSTEM ({roots_str}) in the background?\n\n"
+            "• Stage 1 maps eligible files and Stage 2 scans them line by line. This may take a while.\n"
+            "• Findings appear in the table above as the scan runs."
         )
         self.push_screen(
             ConfirmOverwriteModal(msg),
@@ -654,7 +654,7 @@ class SuitePlayApp(App[None]):
         if self._scanning:
             return
         if not self.rule_store.is_full_os_baseline_completed()[0]:
-            self.notify("🔒 Execute primeiro a varredura completa do SO (F6).", severity="warning")
+            self.notify("🔒 Complete a full system scan (F6) first.", severity="warning")
             return
         raw_val = self.query_one("#target-input", Input).value.strip()
         if not raw_val:
@@ -664,19 +664,19 @@ class SuitePlayApp(App[None]):
 
         targets = [p for p in parse_target_input(raw_val) if p.exists()]
         if not targets:
-            self.notify("Caminho não encontrado. Escolha uma pasta válida ou use F6 para o SO Inteiro.", severity="error")
+            self.notify("Path not found. Choose a valid folder or use F6 for the full system.", severity="error")
             return
         self._launch_scan(targets, full_system=False)
 
     def _launch_scan(self, targets: List[Path], full_system: bool) -> None:
         if not full_system and not self.rule_store.is_full_os_baseline_completed()[0]:
-            self.notify("🔒 Varredura individual bloqueada até concluir F6.", severity="warning")
+            self.notify("🔒 Individual scans are locked until F6 completes.", severity="warning")
             return
         try:
             max_mb = float(self.query_one("#inp-max-mb", Input).value.strip() or "0")
             max_depth = int(self.query_one("#inp-max-depth", Input).value.strip() or "25")
         except ValueError:
-            self.notify("Valores numéricos inválidos para limite MB ou profundidade.", severity="error")
+            self.notify("Invalid numeric values for MB limit or maximum depth.", severity="error")
             return
 
         max_bytes = int(max_mb * 1024 * 1024) if max_mb > 0 else 0
@@ -699,7 +699,7 @@ class SuitePlayApp(App[None]):
         self.query_one("#summary-table", DataTable).clear()
         self._render_inventory_table(create_empty_group_stats())
         self.query_one("#finding-detail-bar", Static).update(
-            "Varredura em andamento... Resultados encontrados aparecerão automaticamente na tabela acima (ESC para parar)."
+            "Scan in progress... Findings will appear in the table above."
         )
 
         self.query_one("#btn-start-scan", Button).disabled = True
@@ -710,16 +710,16 @@ class SuitePlayApp(App[None]):
 
         audit_log = self.query_one("#live-audit-log", RichLog)
         audit_log.clear()
-        scope_label = "SO Inteiro (" + ", ".join(str(x) for x in targets) + ")" if full_system else " ".join(str(t_p) for t_p in targets)
-        audit_log.write(f"[bold cyan]→ [Etapa 1/2] Mapeando arquivos no SO: {rich_escape(scope_label)} (ESC para parar)[/bold cyan]")
-        self.query_one("#live-current-line", Static).update("→ [Etapa 1/2] Buscando arquivos elegíveis no SO...")
+        scope_label = "Entire system (" + ", ".join(str(x) for x in targets) + ")" if full_system else " ".join(str(t_p) for t_p in targets)
+        audit_log.write(f"[bold cyan]→ [Stage 1/2] Mapping files: {rich_escape(scope_label)}[/bold cyan]")
+        self.query_one("#live-current-line", Static).update("→ [Stage 1/2] Finding eligible files...")
 
         self._run_scan_worker(targets, config)
 
     def action_cancel_scan(self) -> None:
         if self._scanning:
             self._cancel_event.set()
-            self.query_one("#live-current-line", Static).update("⏹ Parando imediatamente (ESC pressionado)...")
+            self.query_one("#live-current-line", Static).update("⏹ Stopping scan...")
 
     @work(thread=True)
     def _run_scan_worker(self, targets: List[Path], config: ScanConfig) -> None:
@@ -762,7 +762,7 @@ class SuitePlayApp(App[None]):
             line_str = format_audit_progress_line(Path(fpath).name, pct, inj, inf)
             self.call_from_thread(
                 self.query_one("#live-current-line", Static).update,
-                f"[Etapa 2/2 | ESC p/ parar] → {line_str}",
+                f"[Stage 2/2] → {line_str}",
             )
 
         def _on_file_finished(file_res: FileScanResult) -> None:
@@ -792,13 +792,13 @@ class SuitePlayApp(App[None]):
     def _update_stage1_ui(self, total_found: int, snapshot: Dict[str, GroupStats], short_name: str) -> None:
         self._render_inventory_table(snapshot)
         self.query_one("#live-current-line", Static).update(
-            f"[Etapa 1/2 | ESC p/ parar] Mapeando SO: {total_found} arquivos encontrados ({short_name})"
+            f"[Stage 1/2] Mapping system: {total_found} files found ({short_name})"
         )
 
     def _announce_stage2_ui(self, total_found: int, snapshot: Dict[str, GroupStats]) -> None:
         self._render_inventory_table(snapshot)
         self.query_one("#live-audit-log", RichLog).write(
-            f"[bold cyan]→ [Etapa 2/2] {total_found} arquivos mapeados. Iniciando varredura linha por linha (ESC para parar):[/bold cyan]"
+            f"[bold cyan]→ [Stage 2/2] {total_found} files mapped. Starting line by line scan.[/bold cyan]"
         )
 
     def _on_live_file_completed_ui(
@@ -859,7 +859,7 @@ class SuitePlayApp(App[None]):
         summary = self.query_one("#summary-table", DataTable)
         summary.clear()
         for item in report.files_with_alerts:
-            summary.add_row(item.file_path, "CONGELADO" if item.is_frozen else "ALERTA",
+            summary.add_row(item.file_path, "FROZEN" if item.is_frozen else "ALERT",
                             str(item.injection_count), str(item.infection_count),
                             item.highest_severity.value if item.highest_severity else "-",
                             ", ".join(sorted({f.rule_id for f in item.findings})))
@@ -868,16 +868,16 @@ class SuitePlayApp(App[None]):
         self._render_inventory_table(report.group_stats)
         total_inj = sum(v.injections for v in report.group_stats.values())
         total_inf = sum(v.infections for v in report.group_stats.values())
-        end_status = "INTERROMPIDA PELO USUÁRIO (ESC)" if report.cancelled else "CONCLUÍDA"
+        end_status = "STOPPED BY USER" if report.cancelled else "COMPLETE"
 
         self.query_one("#live-current-line", Static).update(
-            f"✓ Varredura {end_status}: {report.total_examined_count} examinados | "
-            f"{report.total_clean_count} limpos | {len(report.files_with_alerts)} com alertas "
+            f"✓ Scan {end_status}: {report.total_examined_count} scanned | "
+            f"{report.total_clean_count} clean | {len(report.files_with_alerts)} with alerts "
             f"({total_inj} injection {total_inf} infection)"
         )
         if not self._all_live_findings:
             self.query_one("#finding-detail-bar", Static).update(
-                "✓ Nenhum indício de injection ou infection encontrado nos arquivos analisados."
+                "✓ No injection or infection indicators found in scanned files."
             )
 
     @on(Select.Changed, "#sel-filter-severity")
@@ -907,8 +907,8 @@ class SuitePlayApp(App[None]):
         bar.update(
             f"[bold yellow]\\[{rich_escape(finding.rule_id)} | {kind} | L{finding.line_number or '-'}][/bold yellow] "
             f"[b]{rich_escape(finding.file_path)}[/b]\n"
-            f"[yellow]Trecho:[/yellow] {rich_escape(finding.snippet[:120])}  •  "
-            f"[cyan]Revisão:[/cyan] {rich_escape(finding.guidance[:130])}"
+            f"[yellow]Snippet:[/yellow] {rich_escape(finding.snippet[:120])}  •  "
+            f"[cyan]Review:[/cyan] {rich_escape(finding.guidance[:130])}"
         )
 
     @on(Button.Pressed, "#btn-export-json")
@@ -916,7 +916,7 @@ class SuitePlayApp(App[None]):
         if not self.current_report:
             return
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        ok, msg = export_report_json(self.current_report, Path.cwd() / f"relatorio_suiteplay_{stamp}.json")
+        ok, msg = export_report_json(self.current_report, Path.cwd() / f"suiteplay_report_{stamp}.json")
         self.notify(msg, severity="information" if ok else "error")
 
     @on(Button.Pressed, "#btn-export-csv")
@@ -924,7 +924,7 @@ class SuitePlayApp(App[None]):
         if not self.current_report:
             return
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        ok, msg = export_report_csv(self.current_report, Path.cwd() / f"relatorio_suiteplay_{stamp}.csv")
+        ok, msg = export_report_csv(self.current_report, Path.cwd() / f"suiteplay_report_{stamp}.csv")
         self.notify(msg, severity="information" if ok else "error")
 
     @on(Button.Pressed, "#btn-table-csv")
@@ -935,7 +935,7 @@ class SuitePlayApp(App[None]):
         if not self.current_report:
             return
         fmt = event.button.id.removeprefix("btn-table-")
-        destination = Path.cwd() / f"tabela_suiteplay_{datetime.now().strftime('%Y%m%d_%H%M%S')}.{fmt}"
+        destination = Path.cwd() / f"suiteplay_table_{datetime.now().strftime('%Y%m%d_%H%M%S')}.{fmt}"
         ok, msg = export_infected_summary_table(self.current_report, destination, overwrite=False)
         self.notify(msg, severity="information" if ok else "error")
 
@@ -945,9 +945,9 @@ class SuitePlayApp(App[None]):
         self._all_loaded_rules = self.rule_store.get_all_rules(only_enabled=False)
         for r in self._all_loaded_rules:
             table.add_row(
-                "Sim" if r.enabled else "Não",
+                "Yes" if r.enabled else "No",
                 r.id,
-                "Nativa" if r.is_builtin else r.source,
+                "Built in" if r.is_builtin else r.source,
                 r.entry_type,
                 t(f"severity.{r.severity.value}"),
                 r.name,
@@ -972,14 +972,14 @@ class SuitePlayApp(App[None]):
         rule_id = self.query_one("#rule-id", Input).value.strip()
         pattern = self.query_one("#rule-pattern", Input).value.strip()
         if not rule_id or not pattern:
-            self.notify("Informe Código e Padrão/Domínio.", severity="error")
+            self.notify("Enter a code and pattern or domain.", severity="error")
             return
 
         entry_type = str(self.query_one("#rule-type", Select).value)
         sev_val = str(self.query_one("#rule-severity", Select).value)
         name = self.query_one("#rule-name", Input).value.strip() or rule_id
-        source = self.query_one("#rule-source", Input).value.strip() or "Usuário local"
-        desc = self.query_one("#rule-desc", Input).value.strip() or "Regra local personalizada."
+        source = self.query_one("#rule-source", Input).value.strip() or "Local user"
+        desc = self.query_one("#rule-desc", Input).value.strip() or "Local custom rule."
         notes = self.query_one("#rule-notes", Input).value.strip()
 
         cat = Category.SUSPICIOUS_LINKS if entry_type in {"domain", "url"} else Category.CUSTOM
@@ -989,7 +989,7 @@ class SuitePlayApp(App[None]):
             description=desc,
             severity=Severity(sev_val),
             category=cat,
-            guidance=notes or "Revise manualmente o endereço/padrão detectado.",
+            guidance=notes or "Review the detected address or pattern.",
             pattern=pattern,
             entry_type=entry_type,
             notes=notes,
@@ -1003,9 +1003,9 @@ class SuitePlayApp(App[None]):
             self.notify(msg, severity="information")
             return
 
-        if "Já existe" in msg:
+        if "already exists" in msg:
             self.push_screen(
-                ConfirmOverwriteModal(f"Sobrescrever a regra '{rule_id}'?"),
+                ConfirmOverwriteModal(f"Overwrite rule '{rule_id}'?"),
                 lambda c: (
                     self.rule_store.add_or_update_custom_rule(new_rule, overwrite=True),
                     self._refresh_rules_table(),
@@ -1030,10 +1030,10 @@ class SuitePlayApp(App[None]):
         if 0 <= idx < len(self._all_loaded_rules):
             rule = self._all_loaded_rules[idx]
             if rule.is_builtin:
-                self.notify("Regras nativas são protegidas e não podem ser removidas.", severity="warning")
+                self.notify("Built in rules are protected and cannot be removed.", severity="warning")
                 return
             self.push_screen(
-                ConfirmOverwriteModal(f"Remover regra '{rule.id}'?"),
+                ConfirmOverwriteModal(f"Remove rule '{rule.id}'?"),
                 lambda c: (
                     self.rule_store.remove_custom_rule(rule.id),
                     self._refresh_rules_table(),
@@ -1055,17 +1055,17 @@ class SuitePlayApp(App[None]):
     def handle_rule_import(self) -> None:
         raw_path = self.query_one("#rule-io-path", Input).value.strip().strip('"')
         if not raw_path:
-            self.notify("Escolha um arquivo .csv, .md, .txt, .json ou .yaml.", severity="error")
+            self.notify("Choose a .csv, .md, .txt, .json, or .yaml file.", severity="error")
             return
         custom_source = self.query_one("#rule-source", Input).value.strip()
-        src_label = custom_source if (custom_source and custom_source != "Usuário local") else None
+        src_label = custom_source if (custom_source and custom_source not in {"Usuário local", "Local user"}) else None
         added, skipped, _ = self.rule_store.import_rules_from_file(
             Path(raw_path).expanduser(),
             overwrite_existing=False,
             default_source_label=src_label,
         )
         self._refresh_rules_table()
-        self.notify(f"{added} link(s)/regra(s) carregado(s), {skipped} já existente(s).", severity="information")
+        self.notify(f"{added} links or rules loaded; {skipped} skipped.", severity="information")
 
     @on(Button.Pressed, "#btn-rule-export-json")
     def handle_rule_export_json(self) -> None:
@@ -1088,11 +1088,11 @@ class SuitePlayApp(App[None]):
         dest = (
             Path(raw_path).expanduser()
             if raw_path
-            else Path.cwd() / f"regras_personalizadas_suiteplay.{fmt}"
+            else Path.cwd() / f"suiteplay_custom_rules.{fmt}"
         )
         if dest.exists():
             self.push_screen(
-                ConfirmOverwriteModal(f"Sobrescrever '{dest}'?"),
+                ConfirmOverwriteModal(f"Overwrite '{dest}'?"),
                 lambda c: self.notify(self.rule_store.export_custom_rules(dest, fmt=fmt, overwrite=True)[1])
                 if c
                 else None,

@@ -1,88 +1,50 @@
-# Conformidade com Antivírus e Verificação dos Sistemas Operacionais (Windows, Linux e macOS)
+# Antivirus and Operating System Compatibility
 
-> *"Se vamos limpar as ameaças, nós também não podemos ser elas."*
-> **Suite Play (`suiteplay.app`) — Suíte de proteção para skills, IAs e `.MD`**
+Suite Play Scanner is designed for transparent, local file inspection on Windows, Linux, and macOS. No architecture or packaging choice can guarantee that an antivirus product will accept every release. Validate each built artifact on its target operating system before publishing it.
 
-Ferramentas de cibersegurança e scanners heurísticos frequentemente sofrem **falsos positivos** em antivírus comerciais se forem empacotadas de forma descuidada (por exemplo, contendo assinaturas brutas de exploits dentro do executável ou usando empacotadores autoextraíveis comprimidos com UPX).
+## Scanner behavior
 
-O **Suite Play** foi projetado desde a arquitetura até o processo de build para **passar limpo pelas verificações nativas do Windows, Linux e macOS**.
+- The scanner reads eligible files as data. It does not run the content it scans or follow URLs found inside files.
+- Built in rules are declarative patterns. They identify indicators for review; they do not confirm an infection.
+- Files selected for freezing are copied to a local freezer, verified by SHA-256, and removed from the original location only after the copy and index are saved. Restoration verifies the hash and does not overwrite an existing file.
+- Operating system directories, Suite Play code, and its local data directory are protected from freezing.
+- Network access is not part of a scan. Installing dependencies or opening the donation page are separate, user initiated actions.
 
----
+Run the source safety check before building:
 
-## 1. Blindagens Arquiteturais já Aplicadas no Código do Suite Play
+```text
+python scripts/verify_security_hygiene.py
+```
 
-1. **Zero APIs Comportamentais Suspeitas (Auditado via AST):**
-   O núcleo (`src/suiteplay/`) **não importa nem invoca** nenhuma API associada a malwares, *droppers* ou *backdoors*:
-   - Sem `subprocess`, `os.system`, `os.popen` ou `pty` (nunca abre shells ocultos);
-   - Sem `ctypes` ou `winreg` (nunca injeta memória, DLLs nem altera o Registro do Windows);
-   - Sem `socket`, `urllib.request`, `http.client` ou `requests` (nunca abre conexões de rede silenciosas; apenas `webbrowser.open` padrão quando a pessoa clica explicitamente no botão de doação);
-   - Sem `eval()`, `exec()` ou `compile()`.
+The check includes a self scan of `src/suiteplay/` and expects no findings. It does not replace a full antivirus scan of a release artifact.
 
-2. **Regras Heurísticas sem Autoassinatura (*AV-Safe Signatures*):**
-   Em `src/suiteplay/builtin_rules.py`, as expressões regulares procuram padrões conhecidos em arquivos externos; ataques inéditos ou sem esses padrões podem passar despercebidos.
-   - Prova contínua: o comando `python scripts/verify_security_hygiene.py` faz o Suite Play escanear a si mesmo (`src/suiteplay/`) e exige **zero alertas**.
+## Packaging
 
-3. **Empacotamento Limpo (`--onedir` + `--noupx` + `VSVersionInfo`):**
-   - **Jamais usamos UPX (`--noupx`):** Compressores de executáveis como UPX alteram a entropia das seções PE/ELF/Mach-O e disparam alertas genéricos (`Win32/Wacatac`, `Heur.Packer`) no Microsoft Defender e EDRs.
-   - **Modo `--onedir` em vez de `--onefile`:** Executáveis `--onefile` extraem DLLs ocultas dentro de `%TEMP%\_MEI...` no Windows ou `/tmp` no Linux/macOS a cada abertura — comportamento clássico de *droppers*. O modo `--onedir` mantém todos os arquivos estáticos, visíveis e auditáveis na pasta do programa.
-   - **Metadados Oficiais PE (`scripts/windows_version_info.txt`):** Preenche `ProductName`, `CompanyName`, `FileDescription`, `OriginalFilename` e `LegalCopyright` no cabeçalho do `.exe` do Windows.
+The release script uses a directory based PyInstaller bundle without UPX compression. Keeping the bundled files visible simplifies inspection. The generated package still needs testing on Windows, Linux, or macOS as appropriate.
 
----
+```text
+python scripts/build_release.py
+```
 
-## 2. Melhor Forma de Distribuição Multiplataforma (100% Transparente aos SOs)
+Prefer a readable Python installation when a standalone package is unnecessary. A wheel avoids a separate executable bootloader, but it does not guarantee antivirus approval.
 
-### Canal A — Pacote Python Puro Universal (`pipx` / `.whl`) — *Zero Falso Positivo Garantido*
-Distribuir o arquivo Wheel oficial (`suite_play-0.1.0-py3-none-any.whl`) permite instalação isolada com um único comando em Windows, Linux e macOS:
+## Release checks
+
+1. Run the project tests and source safety check.
+2. Build on each target operating system.
+3. Scan the generated archive and executable with the target system's security tools.
+4. Record and publish SHA-256 checksums for the exact artifacts being released.
+5. Investigate any antivirus or operating system warning before shipping. Do not tell users to disable protection.
+6. If appropriate, sign and notarize platform artifacts using the publisher's own credentials and follow the platform vendor's current instructions.
+
+Example hash checks:
+
+```powershell
+Get-FileHash .\dist\suiteplay-windows-amd64.zip -Algorithm SHA256
+```
 
 ```bash
-pipx install suite-play
+shasum -a 256 dist/suiteplay-linux-x86_64.tar.gz
 ```
-O `.whl` contém código Python legível e evita um bootloader próprio. Isso facilita a auditoria, mas nenhum empacotamento garante aprovação automática pelo Windows Defender, SmartScreen, Gatekeeper ou antivírus de terceiros. Verifique cada pacote gerado no sistema de destino e trate eventuais alertas como casos a investigar.
 
----
-
-### Canal B — Instaladores e Binários Standalone por Sistema Operacional
-
-Quando você publicar os executáveis compilados em **`suiteplay.app`**, siga o checklist oficial de cada SO para evitar avisos de *"Editor Desconhecido"*:
-
-#### 🪟 Windows 10 e Windows 11 (Microsoft Defender & SmartScreen)
-1. **Rodar a verificação local antes de publicar:**
-   ```powershell
-   .\.venv\Scripts\python scripts\verify_security_hygiene.py --os-scan
-   ```
-   Isso aciona o motor oficial `MpCmdRun.exe` do Microsoft Defender sobre o código e confirma `0 ameaças`.
-2. **Empacotar o diretório `dist\suiteplay-windows-amd64\` em um instalador limpo (Inno Setup ou MSIX):**
-   Instaladores padrão que instalam em `%LOCALAPPDATA%\Programs\SuitePlay` são muito mais bem avaliados pelo Defender do que `.exe` soltos baixados na pasta Downloads.
-3. **Submissão Preventiva Gratuita à Microsoft (Pre-Release Allowlisting):**
-   Antes de colocar um novo `.exe`/instalador no ar em `suiteplay.app`, envie o arquivo gratuitamente no portal oficial da Microsoft como desenvolvedor de software:
-   - Portal oficial: `https://www.microsoft.com/en-us/wdsi/filesubmission` (*Submit a file for malware analysis → Software developer*).
-   - A Microsoft valida o binário limpo, registra o hash SHA-256 nas definições globais do Microsoft Defender e evita falsos positivos heurísticos de Machine Learning nos usuários finais.
-4. **Assinatura Digital Authenticode (Opcional / Recomendado em produção):**
-   Assinar o `suiteplay.exe` e o instalador com `signtool.exe` pode ajudar a identificar o editor e reduzir avisos de reputação, mas não garante ausência de alertas do Windows SmartScreen.
-
-#### 🍎 macOS (Gatekeeper, XProtect e Notarização Apple)
-O macOS bloqueia qualquer binário baixado de um navegador (`com.apple.quarantine`) que não esteja assinado e notarizado pela Apple:
-1. Compile com `python3 scripts/build_release.py` (já configurado com Bundle ID `app.suiteplay.cli`).
-2. Assine com certificado *Developer ID Application* ativando o *Hardened Runtime*:
-   ```bash
-   codesign --deep --force --options runtime --timestamp \
-     --sign "Developer ID Application: Marcelo Augusto Dias (TEAMID)" \
-     dist/suiteplay-darwin-arm64/suiteplay-darwin-arm64
-   ```
-3. Envie para a verificação oficial de malware da Apple (*Apple Notarization*):
-   ```bash
-   ditto -c -k --keepParent dist/suiteplay-darwin-arm64 suiteplay-macos.zip
-   xcrun notarytool submit suiteplay-macos.zip --apple-id SEU_APPLE_ID --team-id TEAMID --wait
-   ```
-   A própria Apple escaneia o binário contra vírus e emite um tíquete criptográfico que libera abertura instantânea no macOS sem avisos do Gatekeeper.
-4. *Alternativa gratuita imediata sem conta Apple Developer paga ($99/ano):* Distribuir no macOS via **Homebrew Tap** ou **`pipx install suite-play`**, que rodam nativamente sem bloqueio de quarentena.
-
-#### 🐧 Linux (ClamAV, AppArmor, Debian/Ubuntu/Fedora)
-1. Valide o pacote com `python3 scripts/verify_security_hygiene.py --os-scan` (usa `clamscan` se instalado) e gere o `SHA256SUMS.txt` assinado com sua chave pública GPG (`gpg --armor --detach-sign SHA256SUMS.txt`).
-2. Mantenha permissões POSIX estritas (`0755` apenas no executável principal e `0644` nos demais arquivos; nunca `0777`).
-
----
-
-## 3. Cuidado com a Pasta `examples/` na Distribuição de Binários
-
-A pasta `examples/skills_demonstracao/skill_suspeita_demonstracao.md` do repositório Git existe apenas para desenvolvedores testarem o scanner — **ela não é incluída dentro do executável compilado nem dentro do pacote `.whl`** (o `pyproject.toml` empacota exclusivamente `src/suiteplay`). Isso garante que nem mesmo um arquivo de exemplo didático viaje dentro do instalador do usuário final!
+The repository's `examples/` directory contains demonstration inputs and is not intended to ship inside the installed Python package.

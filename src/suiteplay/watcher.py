@@ -193,7 +193,7 @@ class WatchManager:
             self.event("initial_summary", examined=initial_examined, alerts=len(initial_alerts),
                        cancelled=self.stop_file.exists())
             for result in initial_alerts:
-                self.event("found", path=result.file_path, status="ALERTA",
+                self.event("found", path=result.file_path, status="ALERT",
                            injection=result.injection_count, infection=result.infection_count)
                 if on_result is not None:
                     on_result(result)
@@ -218,7 +218,7 @@ class WatchManager:
                         on_result(result)
                     if result.has_findings:
                         self.event("found", path=result.file_path,
-                                   status="CONGELADO" if result.is_frozen else "ALERTA",
+                                   status="FROZEN" if result.is_frozen else "ALERT",
                                    injection=result.injection_count, infection=result.infection_count)
         except KeyboardInterrupt:
             pass

@@ -137,10 +137,10 @@ def test_owasp_csv_formula_injection_neutralized(tmp_path: Path) -> None:
     with csv_path.open("r", encoding="utf-8-sig", newline="") as fh:
         rows = list(csv.DictReader(fh))
 
-    alert_rows = [r for r in rows if r["status_arquivo"] == "COM_ALERTA"]
+    alert_rows = [r for r in rows if r["file_status"] == "WITH_ALERTS"]
     assert len(alert_rows) >= 1
     # Deve estar prefixado com apóstrofo "'" para não executar como fórmula no Excel/Calc
-    assert alert_rows[0]["trecho"].startswith("'=CMD|")
+    assert alert_rows[0]["snippet"].startswith("'=CMD|")
 
 
 def test_redos_resistance_and_malformed_encodings_and_depth_limit(tmp_path: Path) -> None:

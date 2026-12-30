@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from collections import deque
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import suiteplay.cli as cli
+from rich.console import Console
+from rich.spinner import Spinner
 from suiteplay.cli import main
+from suiteplay.models import create_empty_group_stats
 from suiteplay.rule_store import RuleStore
 
 
@@ -20,6 +25,32 @@ def test_default_command_shows_help_without_tty(tmp_path: Path) -> None:
     )
     assert result.returncode == 0
     assert b"menu" in result.stdout
+
+
+def test_cli_exposes_text_commands_without_button_ui() -> None:
+    parser = cli.build_parser()
+    with pytest.raises(SystemExit):
+        parser.parse_args(["ui"])
+
+
+def test_live_scanner_has_spinner_and_stable_log_height() -> None:
+    def render(log_lines: deque[str]) -> str:
+        output = StringIO()
+        console = Console(file=output, width=110, color_system=None)
+        dashboard = cli._build_live_dashboard(
+            "Stage 2", create_empty_group_stats(), deque(), 0, log_lines,
+            "sample.md ... ||||||........ 35%", show_findings=False,
+            spinner=Spinner("dots"),
+        )
+        console.print(dashboard)
+        return output.getvalue()
+
+    empty_log = render(deque(maxlen=5))
+    one_item_log = render(deque(["Completed file"], maxlen=5))
+    assert "sample.md" in empty_log
+    spinner_positions = [empty_log.index(frame) for frame in "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if frame in empty_log]
+    assert spinner_positions and min(spinner_positions) < empty_log.index("sample.md")
+    assert len(empty_log.splitlines()) == len(one_item_log.splitlines())
 
 
 def test_plain_output_when_terminal_disables_color(monkeypatch) -> None:
@@ -37,11 +68,13 @@ def test_plain_output_when_terminal_disables_color(monkeypatch) -> None:
 def test_menu_accepts_piped_text_commands(tmp_path: Path) -> None:
     result = subprocess.run(
         [sys.executable, "-m", "suiteplay", "--data-dir", str(tmp_path / "dados"), "menu"],
-        input=b"/ajuda\n/sair\n", capture_output=True, timeout=15,
+        input=b"/help\n/exit\n", capture_output=True, timeout=15,
     )
     assert result.returncode == 0
     output = result.stdout.decode("utf-8")
-    assert "/scan" in output and "/geladeira" in output and "Até logo" in output
+    assert "/scan" in output and "/freezer" in output
+    assert "Goodbye" not in output and "Até logo" not in output
+    assert output.rstrip().endswith("suiteplay>")
     assert output.count("suiteplay>") == 2
     assert "\x1b[" not in output
 
@@ -107,5 +140,5 @@ def test_menu_baseline_scan_and_save_table(tmp_path: Path, monkeypatch, format_c
     assert RuleStore(data_dir=data_dir).is_full_os_baseline_completed()[0]
     assert suspicious.exists()
     assert table.exists()
-    assert "ALERTA" in table.read_text(encoding="utf-8-sig")
+    assert "ALERT" in table.read_text(encoding="utf-8-sig")
     assert '"event": "summary"' in progress_log.read_text(encoding="utf-8")

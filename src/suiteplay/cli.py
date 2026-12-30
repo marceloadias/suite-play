@@ -27,6 +27,7 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.markup import escape as rich_escape
 from rich.panel import Panel
+from rich.spinner import Spinner
 from rich.table import Table
 from rich.text import Text
 
@@ -142,18 +143,18 @@ def _start_esc_key_watcher(cancel_event: threading.Event, stop_watcher: threadin
 
 def _overall_progress_line(done: int, total: int, width: int = 36) -> str:
     if total <= 0:
-        return "Mapeando arquivos: total ainda desconhecido"
+        return "Mapping files: total not yet known"
     done = max(0, min(done, total))
     percent = round(done * 100 / total)
     filled = round(done * width / total)
-    return f"Progresso: {'|' * filled}{'.' * (width - filled)} {percent:3d}% ({done}/{total})"
+    return f"Progress: {'|' * filled}{'.' * (width - filled)} {percent:3d}% ({done}/{total})"
 
 
 def _result_status(result: FileScanResult) -> str:
     if result.is_frozen:
-        return "CONGELADO"
+        return "FROZEN"
     if result.has_findings:
-        return "ALERTA"
+        return "ALERT"
     return "OK"
 
 
@@ -174,6 +175,7 @@ def _build_live_dashboard(
     include_scanner_box: bool = True,
     progress_line: str = "",
     show_findings: bool = True,
+    spinner: Spinner | None = None,
 ) -> Group:
     """Constrói o layout único em memória constante:
     Topo Fixo (Tabela de Quantidades por Tipo + Tabela de Resultados Encontrados)
@@ -186,22 +188,22 @@ def _build_live_dashboard(
         expand=True,
         pad_edge=False,
     )
-    inv_table.add_column("Tipo", ratio=4)
-    inv_table.add_column("Encontrados", justify="right", width=11)
-    inv_table.add_column("Analisados", justify="right", width=10)
-    inv_table.add_column("Limpos", justify="right", style="green", width=8)
-    inv_table.add_column("Com Alertas", justify="right", style="bold red", width=11)
+    inv_table.add_column("Type", ratio=4)
+    inv_table.add_column("Found", justify="right", width=11)
+    inv_table.add_column("Scanned", justify="right", width=10)
+    inv_table.add_column("Clean", justify="right", style="green", width=8)
+    inv_table.add_column("Alerts", justify="right", style="bold red", width=11)
     inv_table.add_column("Inj / Inf", justify="right", style="yellow", width=11)
 
     short_names = {
-        "skills_ai": "Skills/IA",
+        "skills_ai": "Skills",
         ".md": "Markdown",
-        ".txt": "Texto",
+        ".txt": "Text",
         ".yaml/.yml": "YAML",
         ".json": "JSON",
         ".py": "Python",
         ".js/.ts": "JS/TS",
-        "outros": "Outros",
+        "outros": "Other",
     }
 
     tf = ts = tc = ta = tinj = tinf = 0
@@ -240,18 +242,18 @@ def _build_live_dashboard(
     # Tabela Fixa de Resultados (aparece e cresce no topo à medida que algo é encontrado!)
     if live_findings and show_findings:
         res_table = Table(
-            title=f"⚠ Resultados Encontrados até Agora ({total_findings_count} indício(s) — exibindo últimos {len(live_findings)})",
+            title=f"⚠ Findings so far ({total_findings_count} indicators — showing latest {len(live_findings)})",
             header_style="bold red",
             border_style="red",
             expand=True,
             pad_edge=False,
         )
-        res_table.add_column("Arquivo", style="bold", ratio=2)
-        res_table.add_column("Linha", justify="right", width=6)
-        res_table.add_column("Tipo", width=10)
-        res_table.add_column("Severidade", width=11)
-        res_table.add_column("Regra", width=11)
-        res_table.add_column("Trecho", ratio=4)
+        res_table.add_column("File", style="bold", ratio=2)
+        res_table.add_column("Line", justify="right", width=6)
+        res_table.add_column("Type", width=10)
+        res_table.add_column("Severity", width=11)
+        res_table.add_column("Rule", width=11)
+        res_table.add_column("Snippet", ratio=4)
 
         for fn in live_findings:
             sev_style = SEVERITY_COLORS.get(fn.severity, "white")
@@ -267,14 +269,18 @@ def _build_live_dashboard(
         renderables.append(res_table)
 
     if include_scanner_box:
-        log_lines = list(rolling_lines)
+        log_lines = [""] * max(0, (rolling_lines.maxlen or 0) - len(rolling_lines)) + list(rolling_lines)
+        scan_body: object = Text.from_markup("\n".join(log_lines))
         if active_line:
-            log_lines.append(f"[bold cyan]{rich_escape(active_line)}[/bold cyan]")
-        scanner_body = "\n".join(log_lines) if log_lines else "[dim]Iniciando scanner...[/dim]"
+            if spinner is not None:
+                spinner.text = Text(active_line, style="bold cyan")
+                scan_body = Group(scan_body, spinner)
+            else:
+                scan_body = Group(scan_body, Text(active_line, style="bold cyan"))
         renderables.append(
             Panel(
-                Text.from_markup(scanner_body),
-                title="Scanner Linha por Linha (ESC para parar)",
+                scan_body,
+                title="Line by line scanner",
                 border_style="green",
                 padding=(0, 1),
             )
@@ -294,7 +300,7 @@ def cmd_scan(
     if enable_plugins:
         if args.plugin_consent != PLUGIN_CONSENT_TOKEN:
             console.print(
-                f"[bold red]Bloqueado:[/bold red] Plugins exigem `--plugin-consent {PLUGIN_CONSENT_TOKEN}`."
+                f"[bold red]Blocked:[/bold red] Plugins require `--plugin-consent {PLUGIN_CONSENT_TOKEN}`."
             )
             return 2
         consent_token = args.plugin_consent
@@ -302,7 +308,7 @@ def cmd_scan(
     # Se nenhum alvo for passado na CLI, inicia automaticamente varrendo o SO do usuário!
     full_system = bool(args.full_system) or not bool(args.targets)
     if not full_system and not store.is_full_os_baseline_completed()[0]:
-        console.print("[yellow]🔒 Regra de Segurança Suite Play: conclua primeiro `suiteplay scan --full-system` para liberar arquivos e pastas individuais.[/yellow]")
+        console.print("[yellow]🔒 Suite Play safety rule: complete `suiteplay scan --full-system` before scanning individual files or folders.[/yellow]")
         return 2
     max_bytes = int(args.max_size_mb * 1024 * 1024) if args.max_size_mb and args.max_size_mb > 0 else 0
 
@@ -330,14 +336,14 @@ def cmd_scan(
 
     if full_system:
         valid_targets = get_system_scan_roots()
-        scope_desc = "SO do Usuário (" + ", ".join(str(r) for r in valid_targets) + ") [background — demora mais]"
+        scope_desc = "Operating system (" + ", ".join(str(r) for r in valid_targets) + ") [background — may take longer]"
     else:
         targets = [Path(p).expanduser() for p in (args.targets or [])]
         for m in [str(p) for p in targets if not p.exists()]:
-            console.print(f"[yellow]! Ignorado (não encontrado):[/yellow] {rich_escape(m)}")
+            console.print(f"[yellow]! Skipped (not found):[/yellow] {rich_escape(m)}")
         valid_targets = [p for p in targets if p.exists()]
         if not valid_targets:
-            console.print("[bold red]Erro:[/bold red] Nenhum caminho válido encontrado.")
+            console.print("[bold red]Error:[/bold red] No valid path found.")
             signal.signal(signal.SIGINT, original_sigint)
             return 2
         scope_desc = " ".join(str(p) for p in valid_targets)
@@ -349,7 +355,7 @@ def cmd_scan(
             with progress_log.open("a", encoding="utf-8") as log:
                 log.write(json.dumps({"event": "start", "scope": scope_desc}, ensure_ascii=False) + "\n")
         except OSError as exc:
-            console.print(f"[bold red]Erro no log de progresso:[/bold red] {rich_escape(str(exc))}")
+            console.print(f"[bold red]Progress log error:[/bold red] {rich_escape(str(exc))}")
             signal.signal(signal.SIGINT, original_sigint)
             return 2
 
@@ -361,7 +367,7 @@ def cmd_scan(
             with progress_log.open("a", encoding="utf-8") as log:
                 log.write(json.dumps({"event": event, **fields}, ensure_ascii=False) + "\n")
         except OSError as exc:
-            console.print(f"[yellow]Log de progresso interrompido:[/yellow] {rich_escape(str(exc))}")
+            console.print(f"[yellow]Progress logging stopped:[/yellow] {rich_escape(str(exc))}")
             progress_log = None
 
     last_logged_at = 0.0
@@ -388,8 +394,8 @@ def cmd_scan(
     live_findings_deque: Deque[Finding] = collections.deque(maxlen=8)
     total_live_findings = 0
     rolling_scanner_lines: Deque[str] = collections.deque(maxlen=5 if is_tty and console.height < 30 else 10)
-    active_line_str = "→ preparando Etapa 1..."
-    stage_title = f"Suite Play v{__version__} — [Etapa 1/2] Mapeando arquivos em {rich_escape(scope_desc)}"
+    active_line_str = "Preparing stage 1..."
+    stage_title = f"Suite Play v{__version__} — [Stage 1/2] Mapping files in {rich_escape(scope_desc)}"
     progress_line = _overall_progress_line(0, 0)
     mapped_count = 0
     scanned_count = 0
@@ -398,6 +404,7 @@ def cmd_scan(
 
     if is_tty:
         last_refresh = 0.0
+        scan_spinner = Spinner("dots", style="bold cyan")
         with Live(
             _build_live_dashboard(
                 stage_title,
@@ -408,16 +415,17 @@ def cmd_scan(
                 active_line_str,
                 progress_line=progress_line,
                 show_findings=console.height >= 35,
+                spinner=scan_spinner,
             ),
             console=console,
-            refresh_per_second=12,
+            refresh_per_second=4,
             transient=False,
         ) as live:
 
             def _refresh_now(force: bool = False) -> None:
                 nonlocal last_refresh
                 now = time.monotonic()
-                if not force and (now - last_refresh) < 0.06:
+                if not force and (now - last_refresh) < 0.25:
                     return
                 last_refresh = now
                 live.update(
@@ -430,6 +438,7 @@ def cmd_scan(
                         active_line_str,
                         progress_line=progress_line,
                         show_findings=console.height >= 35,
+                        spinner=scan_spinner,
                     )
                 )
 
@@ -437,17 +446,17 @@ def cmd_scan(
                 nonlocal live_stats, active_line_str, mapped_count, progress_line
                 live_stats = g_stats
                 mapped_count = count
-                progress_line = f"Mapeando arquivos: {count} encontrados (total ainda desconhecido)"
+                progress_line = f"Mapping files: {count} found (total not yet known)"
                 _log_mapping(count)
-                active_line_str = f"→ [Etapa 1/2] {count} arquivos encontrados no SO ({Path(latest).name}) — ESC p/ parar"
+                active_line_str = f"[Stage 1/2] {count} files found ({Path(latest).name})"
                 _refresh_now(force=False)
 
             def _on_fprog(fpath: str, pct: int, inj: int, inf: int) -> None:
                 nonlocal stage_title, active_line_str, progress_line
-                stage_title = f"Suite Play v{__version__} — [Etapa 2/2] Analisando {rich_escape(scope_desc)} (ESC p/ parar)"
+                stage_title = f"Suite Play v{__version__} — [Stage 2/2] Scanning {rich_escape(scope_desc)}"
                 progress_line = _overall_progress_line(scanned_count, mapped_count)
                 if pct < 100:
-                    active_line_str = "→ " + format_audit_progress_line(Path(fpath).name, pct, inj, inf)
+                    active_line_str = format_audit_progress_line(Path(fpath).name, pct, inj, inf)
                     _refresh_now(force=False)
 
             def _on_ffin(res: FileScanResult) -> None:
@@ -455,8 +464,9 @@ def cmd_scan(
                 scanned_count += 1
                 progress_line = _overall_progress_line(scanned_count, mapped_count)
                 _log_result(scanned_count, mapped_count)
+                active_line_str = "Scanning next file..."
                 if res.skipped or res.error:
-                    _refresh_now(force=True)
+                    _refresh_now(force=False)
                     return
                 if name_filter and name_filter not in res.file_path.lower():
                     _refresh_now(force=False)
@@ -474,8 +484,7 @@ def cmd_scan(
                         total_live_findings += 1
                         live_findings_deque.append(fn)
 
-                active_line_str = ""
-                _refresh_now(force=True)
+                _refresh_now(force=bool(res.findings))
 
             report = scanner.scan_targets(
                 targets=valid_targets,
@@ -485,14 +494,14 @@ def cmd_scan(
                 discovery_callback=_on_disc,
             )
             live_stats = report.group_stats
-            end_tag = "PARADO PELO USUÁRIO (ESC)" if report.cancelled else "CONCLUÍDO"
+            end_tag = "STOPPED BY USER" if report.cancelled else "COMPLETE"
             stage_title = f"Suite Play v{__version__} — [{end_tag}] {rich_escape(scope_desc)}"
             active_line_str = ""
             progress_line = _overall_progress_line(scanned_count, mapped_count)
             _refresh_now(force=True)
     else:
         # Modo não-TTY (CI, pipes e testes automatizados): saída enxuta sequencial das etapas
-        console.print(f"→ [Etapa 1/2] Mapeando arquivos: {rich_escape(scope_desc)}")
+        console.print(f"→ [Stage 1/2] Mapping files: {rich_escape(scope_desc)}")
         stage2_printed = False
         last_discovery_notice = 0.0
         last_scan_notice = 0.0
@@ -503,8 +512,8 @@ def cmd_scan(
             _log_result(scanned_count, mapped_count)
             if not stage2_printed:
                 stage2_printed = True
-                found_label = "arquivo encontrado" if mapped_count == 1 else "arquivos encontrados"
-                console.print(f"→ [Etapa 2/2] {mapped_count} {found_label}. Varrendo linha por linha:")
+                found_label = "file found" if mapped_count == 1 else "files found"
+                console.print(f"→ [Stage 2/2] {mapped_count} {found_label}. Scanning line by line:")
             if res.skipped or res.error:
                 return
             if name_filter and name_filter not in res.file_path.lower():
@@ -527,8 +536,8 @@ def cmd_scan(
             _log_mapping(_c)
             now = time.monotonic()
             if _c == 1 or now - last_discovery_notice >= 2:
-                noun = "arquivo mapeado" if _c == 1 else "arquivos mapeados"
-                console.print(f"→ [Etapa 1/2] {_c} {noun} (ESC para parar).")
+                noun = "file mapped" if _c == 1 else "files mapped"
+                console.print(f"→ [Stage 1/2] {_c} {noun}.")
                 last_discovery_notice = now
 
         report = scanner.scan_targets(
@@ -541,7 +550,7 @@ def cmd_scan(
         # Exibe a tabela consolidada dos tipos encontrados
         console.print(
             _build_live_dashboard(
-                f"Suite Play v{__version__} — Inventário e Resultados",
+                f"Suite Play v{__version__} — Inventory and Results",
                 report.group_stats,
                 collections.deque(report.all_findings[:8]),
                 len(report.all_findings),
@@ -567,25 +576,25 @@ def cmd_scan(
         report_callback(report)
 
     if report.cancelled:
-        console.print(f"[bold yellow]! {t('scan.cancelled')} (ESC/Ctrl+C)[/bold yellow]")
+        console.print(f"[bold yellow]! {t('scan.cancelled')}[/bold yellow]")
 
     total_inj = sum(v.injections for v in report.group_stats.values())
     total_inf = sum(v.infections for v in report.group_stats.values())
 
     console.print(
-        f"\n[bold]Resumo:[/bold] {report.total_examined_count} examinados | "
-        f"[bright_green]{report.total_clean_count} sem alertas[/bright_green] | "
-        f"[bold red]{len(report.files_with_alerts)} com alertas[/bold red] "
+        f"\n[bold]Summary:[/bold] {report.total_examined_count} scanned | "
+        f"[bright_green]{report.total_clean_count} clean[/bright_green] | "
+        f"[bold red]{len(report.files_with_alerts)} with alerts[/bold red] "
         f"({total_inj} injection, {total_inf} infection)"
     )
-    console.print("[dim]Aviso heurístico: detecções são indícios para revisão humana, não confirmação definitiva.[/dim]")
+    console.print("[dim]Heuristic notice: findings require human review and are not definitive proof of infection.[/dim]")
 
     if report.files_with_alerts:
-        summary = Table(title="Tabela consolidada de itens suspeitos / congelados", expand=True)
-        for header in ("Arquivo original", "Status", "Injection", "Infection", "Severidade máx.", "Regras"):
+        summary = Table(title="Consolidated suspicious and frozen items", expand=True)
+        for header in ("Original file", "Status", "Injection", "Infection", "Max severity", "Rules"):
             summary.add_column(header)
         for item in report.files_with_alerts:
-            summary.add_row(rich_escape(item.file_path), "CONGELADO" if item.is_frozen else "ALERTA",
+            summary.add_row(rich_escape(item.file_path), "FROZEN" if item.is_frozen else "ALERT",
                             str(item.injection_count), str(item.infection_count),
                             item.highest_severity.value if item.highest_severity else "-",
                             rich_escape(", ".join(sorted({f.rule_id for f in item.findings}))))
@@ -613,8 +622,8 @@ def cmd_scan(
             console.print(
                 f"  [{sev_style}][L{fn.line_number or '-'} | {fn.rule_id} | {kind} | {t('severity.' + fn.severity.value)}][/{sev_style}] "
                 f"{rich_escape(fn.rule_name)}\n"
-                f"    [dim]Trecho:[/dim]  {rich_escape(fn.snippet)}\n"
-                f"    [dim]Revisão:[/dim] {rich_escape(fn.guidance)}"
+                f"    [dim]Snippet:[/dim] {rich_escape(fn.snippet)}\n"
+                f"    [dim]Review:[/dim] {rich_escape(fn.guidance)}"
             )
 
     export_failed = False
@@ -631,8 +640,8 @@ def cmd_scan(
     table_path = args.save_table
     if prompt_save_table and report.files_with_alerts and not table_path and not args.csv and not args.json and sys.stdin.isatty():
         try:
-            if input("Deseja salvar esta tabela agora? [s/N] ").strip().lower() in {"s", "sim"}:
-                table_path = input("Caminho do CSV (vazio = tabela_suiteplay.csv): ").strip() or "tabela_suiteplay.csv"
+            if input("Save this table now? [y/N] ").strip().lower() in {"y", "yes"}:
+                table_path = input("CSV path (blank = suiteplay_table.csv): ").strip() or "suiteplay_table.csv"
         except (EOFError, KeyboardInterrupt):
             pass
     if table_path:
@@ -693,22 +702,22 @@ def cmd_rules(args: argparse.Namespace) -> int:
     if sub == "list":
         rules = store.get_all_rules(only_enabled=False)
         table = Table(
-            title=f"Regras e Fontes de Detecção ({len(rules)}) — {store.data_dir}",
+            title=f"Rules and Detection Sources ({len(rules)}) — {store.data_dir}",
             header_style="bold cyan",
         )
-        table.add_column("Ativa")
-        table.add_column("Código", style="bold")
-        table.add_column("Tipo")
-        table.add_column("Severidade")
-        table.add_column("Origem")
-        table.add_column("Nome")
+        table.add_column("Enabled")
+        table.add_column("Code", style="bold")
+        table.add_column("Type")
+        table.add_column("Severity")
+        table.add_column("Source")
+        table.add_column("Name")
         for r in rules:
             table.add_row(
-                "Sim" if r.enabled else "Não",
+                "Yes" if r.enabled else "No",
                 r.id,
                 r.entry_type,
                 t(f"severity.{r.severity.value}"),
-                "Nativa" if r.is_builtin else r.source,
+                "Built in" if r.is_builtin else r.source,
                 r.name,
             )
         console.print(table)
@@ -722,7 +731,7 @@ def cmd_rules(args: argparse.Namespace) -> int:
             description=args.description,
             severity=Severity(args.severity),
             category=cat,
-            guidance=args.notes or "Revise manualmente o trecho correspondente à regra personalizada.",
+            guidance=args.notes or "Review the snippet matched by this custom rule.",
             pattern=args.pattern,
             entry_type=args.type,
             notes=args.notes,
@@ -757,12 +766,12 @@ def cmd_rules(args: argparse.Namespace) -> int:
 
     if sub == "plugins":
         plugins = store.list_available_plugins()
-        console.print(f"[bold]Pasta local de plugins:[/bold] {store.plugins_dir}")
+        console.print(f"[bold]Local plugins directory:[/bold] {store.plugins_dir}")
         if not plugins:
-            console.print("Nenhum script `.py` encontrado na pasta de plugins.")
+            console.print("No `.py` scripts found in the plugins directory.")
             return 0
         for p in plugins:
-            status = "[green]APROVADO[/green]" if p["approved"] else "[yellow]BLOQUEADO (Padrão)[/yellow]"
+            status = "[green]APPROVED[/green]" if p["approved"] else "[yellow]BLOCKED (default)[/yellow]"
             console.print(f"- {p['name']} | {status} | SHA-256: {p['sha256']}")
         return 0
 
@@ -782,13 +791,13 @@ def cmd_about(args: argparse.Namespace) -> int:
     info = (
         f"[bold green]{__app_name__} v{__version__}[/bold green] — [italic]{__app_tagline__}[/italic]\n"
         f"[bold]{__author_credit__}[/bold]\n\n"
-        f"• Site Oficial: {__website__}\n"
-        f"• Licença: {__license__}\n"
-        f"• Diretório local de dados: {store.data_dir}\n"
-        f"• Modo de operação: Leitura integral 100% Local, Offline, Sem IA e Sem Execução.\n"
-        f"• Doação PayPal ({__donation_email__}):\n  {paypal_url}"
+        f"• Official site: {__website__}\n"
+        f"• License: {__license__}\n"
+        f"• Local data directory: {store.data_dir}\n"
+        f"• Operation: Local offline scanning without running scanned files.\n"
+        f"• PayPal donation ({__donation_email__}):\n  {paypal_url}"
     )
-    console.print(Panel(info, title=f"Sobre o {__app_name__}", border_style="green"))
+    console.print(Panel(info, title=f"About {__app_name__}", border_style="green"))
     if args.open_donate:
         webbrowser.open(paypal_url)
     return 0
@@ -797,8 +806,8 @@ def cmd_about(args: argparse.Namespace) -> int:
 def cmd_exceptions(args: argparse.Namespace) -> int:
     store = RuleStore(data_dir=Path(args.data_dir) if args.data_dir else None)
     if args.exceptions_action == "list":
-        table = Table(title="Exceções de links (escopo exato)")
-        for name in ("ID", "Tipo", "Domínio ou URL", "Motivo"):
+        table = Table(title="Link exceptions (exact scope)")
+        for name in ("ID", "Type", "Domain or URL", "Reason"):
             table.add_column(name)
         for item in store.load_exceptions():
             table.add_row(item["id"], item["kind"], rich_escape(item["value"]), rich_escape(item["reason"]))
@@ -818,188 +827,185 @@ def build_parser() -> argparse.ArgumentParser:
         description=f"{__app_name__} ({__domain__}) — {__app_tagline__}. {__author_credit__}",
     )
     parser.add_argument("--version", action="version", version=f"{__app_name__} {__version__}")
-    parser.add_argument("--data-dir", help="Sobrescreve o diretório local de dados/regras.")
-    parser.add_argument("--progress-log", help="Grava contagens durante a varredura e, ao final, somente os itens com alerta em JSONL.")
+    parser.add_argument("--data-dir", help="Override the local data and rules directory.")
+    parser.add_argument("--progress-log", help="Write scan counts and final alerted items to a JSONL log.")
 
     subparsers = parser.add_subparsers(dest="command")
 
-    subparsers.add_parser("menu", help="Abre o menu principal de texto (sem botões).")
-    subparsers.add_parser("mcp", help="Inicia o servidor MCP local via stdio (auditoria sem congelamento).")
+    subparsers.add_parser("menu", help="Open the text command menu.")
+    subparsers.add_parser("mcp", help="Start the local MCP server over stdio (audit only).")
 
-    watch_parser = subparsers.add_parser("watch", help="Monitora automaticamente novos arquivos em downloads e pastas de skills.")
+    watch_parser = subparsers.add_parser("watch", help="Automatically monitor new files in downloads and skills directories.")
     watch_sub = watch_parser.add_subparsers(dest="watch_action", required=True)
     for action in ("list", "status", "stop"):
         watch_sub.add_parser(action)
     for action in ("add", "remove"):
-        watch_sub.add_parser(action).add_argument("path", help="Diretório a monitorar.")
-    watch_run = watch_sub.add_parser("run", help="Monitora continuamente neste terminal até Ctrl+C ou watch stop.")
-    watch_run.add_argument("--interval", type=float, default=5.0, help="Segundos entre verificações (padrão: 5).")
-    watch_run.add_argument("--freeze", action="store_true", help="Congela automaticamente somente quando a heurística recomendar.")
-
-    ui_parser = subparsers.add_parser("ui", help="Abre a TUI opcional; o menu de texto é o modo principal.")
-    ui_parser.add_argument("target", nargs="?", help="Pasta ou arquivo inicial opcional.")
+        watch_sub.add_parser(action).add_argument("path", help="Directory to monitor.")
+    watch_run = watch_sub.add_parser("run", help="Monitor continuously until Ctrl+C or watch stop.")
+    watch_run.add_argument("--interval", type=float, default=5.0, help="Seconds between checks (default: 5).")
+    watch_run.add_argument("--freeze", action="store_true", help="Freeze only when the heuristic recommends it.")
 
     scan_parser = subparsers.add_parser(
         "scan",
-        help="Varre em etapas (Etapa 1: inventário no SO; Etapa 2: tabela fixa + scanner linha por linha; ESC para parar).",
+        help="Scan in stages (inventory, then line by line scanning).",
     )
     scan_parser.add_argument(
         "targets",
         nargs="*",
-        help="Pastas ou arquivos a examinar (se omitido, varre o SO do usuário).",
+        help="Files or directories to scan (omit to scan the operating system).",
     )
     scan_parser.add_argument(
         "--full-system",
         action="store_true",
-        help="Varre o sistema inteiro (todos os discos locais) em background (demora mais tempo).",
+        help="Scan the entire operating system across local drives (may take longer).",
     )
-    scan_parser.add_argument("--no-recursive", action="store_true", help="Não incluir subpastas.")
+    scan_parser.add_argument("--no-recursive", action="store_true", help="Do not include subdirectories.")
     scan_parser.add_argument(
         "--no-ignore-dirs",
         action="store_true",
-        help="Não ignorar pastas padrão (.git, node_modules, .venv, __pycache__).",
+        help="Include normally ignored directories (.git, node_modules, .venv, __pycache__).",
     )
     scan_parser.add_argument(
         "--max-size-mb",
         type=float,
         default=0.0,
-        help="Limite opcional em MB (padrão: 0 = SEM LIMITE, analisa o arquivo inteiro).",
+        help="Optional size limit in MB (default: 0 = no limit).",
     )
     scan_parser.add_argument(
         "--max-depth",
         type=int,
         default=25,
-        help="Profundidade máxima de subpastas (padrão: 25).",
+        help="Maximum directory depth (default: 25).",
     )
     scan_parser.add_argument(
         "--loader-delay-ms",
         type=int,
         default=0,
-        help="Compatibilidade (0 = velocidade máxima nativa).",
+        help="Compatibility delay (0 = native maximum speed).",
     )
     scan_parser.add_argument(
         "--severity",
         choices=["info", "low", "medium", "high"],
-        help="Filtra exibição de alertas por severidade.",
+        help="Filter displayed alerts by severity.",
     )
     scan_parser.add_argument(
         "--category",
         choices=[c.value for c in Category],
-        help="Filtra exibição de alertas por categoria.",
+        help="Filter displayed alerts by category.",
     )
-    scan_parser.add_argument("--filter-name", help="Filtra resultados pelo nome/caminho do arquivo.")
-    scan_parser.add_argument("--json", help="Exporta relatório local em JSON.")
-    scan_parser.add_argument("--csv", help="Exporta relatório local em CSV.")
-    scan_parser.add_argument("--save-table", help="Salva a tabela consolidada de alertas em CSV.")
-    scan_parser.add_argument("--no-freeze", action="store_true", help="Somente audita, sem mover arquivos suspeitos.")
+    scan_parser.add_argument("--filter-name", help="Filter results by file name or path.")
+    scan_parser.add_argument("--json", help="Export a local JSON report.")
+    scan_parser.add_argument("--csv", help="Export a local CSV report.")
+    scan_parser.add_argument("--save-table", help="Save the consolidated alerts table as CSV.")
+    scan_parser.add_argument("--no-freeze", action="store_true", help="Audit only; do not move suspicious files.")
     scan_parser.add_argument(
         "--fail-on-alerts",
         action="store_true",
-        help="Retorna código de saída 1 caso algum arquivo apresente alertas.",
+        help="Return exit code 1 if any file has alerts.",
     )
     scan_parser.add_argument(
         "--enable-plugins",
         action="store_true",
-        help="Ativa plugins Python previamente aprovados (DESATIVADO por padrão).",
+        help="Enable previously approved Python plugins (off by default).",
     )
     scan_parser.add_argument(
         "--plugin-consent",
         default="",
-        help=f"Token explícito obrigatório ao usar --enable-plugins ({PLUGIN_CONSENT_TOKEN}).",
+        help=f"Explicit token required with --enable-plugins ({PLUGIN_CONSENT_TOKEN}).",
     )
 
-    blacklist_parser = subparsers.add_parser("blacklist", help="Administra e verifica links ou domínios bloqueados.")
+    blacklist_parser = subparsers.add_parser("blacklist", help="Manage and check blocked links or domains.")
     blacklist_sub = blacklist_parser.add_subparsers(dest="blacklist_action", required=True)
-    blacklist_list = blacklist_sub.add_parser("list", help="Lista domínios e URLs cadastrados (50 por padrão).")
-    blacklist_list.add_argument("--limit", type=int, default=50, help="Quantidade a mostrar (padrão: 50).")
-    blacklist_list.add_argument("--all", action="store_true", help="Mostra todos os itens.")
-    blacklist_sub.add_parser("add", help="Adiciona um domínio ou URL HTTP(S).").add_argument("indicator")
-    blacklist_sub.add_parser("remove", help="Remove pelo ID, domínio ou URL.").add_argument("indicator")
-    blacklist_sub.add_parser("check", help="Retorna código 1 se um arquivo/pasta contiver item da lista.").add_argument("path")
-    blacklist_sub.add_parser("import", help="Importa links e domínios de CSV, JSON, MD, TXT ou YAML.").add_argument("file")
+    blacklist_list = blacklist_sub.add_parser("list", help="List saved domains and URLs (50 by default).")
+    blacklist_list.add_argument("--limit", type=int, default=50, help="Number to show (default: 50).")
+    blacklist_list.add_argument("--all", action="store_true", help="Show all entries.")
+    blacklist_sub.add_parser("add", help="Add a domain or HTTP(S) URL.").add_argument("indicator")
+    blacklist_sub.add_parser("remove", help="Remove by ID, domain, or URL.").add_argument("indicator")
+    blacklist_sub.add_parser("check", help="Return code 1 if a file or folder contains a listed item.").add_argument("path")
+    blacklist_sub.add_parser("import", help="Import links and domains from CSV, JSON, MD, TXT, or YAML.").add_argument("file")
 
-    freezer_parser = subparsers.add_parser("freezer", help="Lista ou restaura itens da Geladeira local.")
+    freezer_parser = subparsers.add_parser("freezer", help="List or restore items in the local freezer.")
     freezer_sub = freezer_parser.add_subparsers(dest="freezer_action", required=True)
-    freezer_sub.add_parser("list", help="Lista itens congelados.")
-    thaw_parser = freezer_sub.add_parser("thaw", help="Restaura um item pelo ID, sem sobrescrever arquivos existentes.")
-    thaw_parser.add_argument("id", help="ID FRZ-... exibido em freezer list.")
-    thaw_parser.add_argument("--to", help="Destino alternativo para restauração.")
+    freezer_sub.add_parser("list", help="List frozen items.")
+    thaw_parser = freezer_sub.add_parser("thaw", help="Restore an item by ID without overwriting existing files.")
+    thaw_parser.add_argument("id", help="FRZ-... ID shown by freezer list.")
+    thaw_parser.add_argument("--to", help="Alternate restore destination.")
 
-    rules_parser = subparsers.add_parser("rules", help="Administra listas de links e regras personalizadas.")
+    rules_parser = subparsers.add_parser("rules", help="Manage link lists and custom rules.")
     rules_sub = rules_parser.add_subparsers(dest="rules_action", required=True)
 
-    rules_sub.add_parser("list", help="Lista todas as regras nativas e personalizadas.")
+    rules_sub.add_parser("list", help="List all built in and custom rules.")
 
-    add_p = rules_sub.add_parser("add", help="Adiciona um domínio, URL ou regra personalizada.")
-    add_p.add_argument("--id", required=True, help="Código único da regra (ex.: USR-001).")
-    add_p.add_argument("--name", help="Nome descritivo da regra.")
+    add_p = rules_sub.add_parser("add", help="Add a domain, URL, or custom rule.")
+    add_p.add_argument("--id", required=True, help="Unique rule code (e.g., USR-001).")
+    add_p.add_argument("--name", help="Descriptive rule name.")
     add_p.add_argument(
         "--type",
         choices=["domain", "url"],
         default="domain",
-        help="Tipo do padrão (padrão: domain).",
+        help="Pattern type (default: domain).",
     )
-    add_p.add_argument("--pattern", required=True, help="Domínio, URL, texto ou expressão regular.")
+    add_p.add_argument("--pattern", required=True, help="Domain, URL, text, or regular expression.")
     add_p.add_argument(
         "--severity",
         choices=["info", "low", "medium", "high"],
         default="medium",
-        help="Severidade do alerta (padrão: medium).",
+        help="Alert severity (default: medium).",
     )
     add_p.add_argument(
         "--description",
-        default="Item personalizado cadastrado localmente.",
-        help="Descrição do motivo da detecção.",
+        default="Custom item registered locally.",
+        help="Reason for detection.",
     )
-    add_p.add_argument("--notes", default="", help="Observações e orientação de revisão.")
-    add_p.add_argument("--source", default="Usuário local", help="Origem da regra ou lista.")
-    add_p.add_argument("--overwrite", action="store_true", help="Confirma atualização se o código já existir.")
+    add_p.add_argument("--notes", default="", help="Review notes and guidance.")
+    add_p.add_argument("--source", default="Local user", help="Rule or list source.")
+    add_p.add_argument("--overwrite", action="store_true", help="Allow updating an existing code.")
 
-    tog_p = rules_sub.add_parser("toggle", help="Ativa ou desativa uma regra pelo código.")
-    tog_p.add_argument("id", help="Código da regra (ex.: SP-LNK-003 ou USR-001).")
+    tog_p = rules_sub.add_parser("toggle", help="Enable or disable a rule by code.")
+    tog_p.add_argument("id", help="Rule code (e.g., SP-LNK-003 or USR-001).")
 
-    rem_p = rules_sub.add_parser("remove", help="Remove uma regra personalizada pelo código.")
-    rem_p.add_argument("id", help="Código da regra personalizada.")
+    rem_p = rules_sub.add_parser("remove", help="Remove a custom rule by code.")
+    rem_p.add_argument("id", help="Custom rule code.")
 
     imp_p = rules_sub.add_parser(
         "import",
-        help="Carrega indicadores de links/domínios suspeitos de CSV, MD, TXT, JSON ou YAML.",
+        help="Load suspicious link or domain indicators from CSV, MD, TXT, JSON, or YAML.",
     )
-    imp_p.add_argument("file", help="Caminho do arquivo local (.csv, .md, .txt, .json, .yaml).")
-    imp_p.add_argument("--source", help="Rótulo de origem dos links.")
-    imp_p.add_argument("--overwrite", action="store_true", help="Confirma sobrescrita de IDs duplicados.")
+    imp_p.add_argument("file", help="Local file path (.csv, .md, .txt, .json, .yaml).")
+    imp_p.add_argument("--source", help="Link source label.")
+    imp_p.add_argument("--overwrite", action="store_true", help="Allow replacing duplicate IDs.")
 
-    exp_p = rules_sub.add_parser("export", help="Exporta links e regras personalizadas para JSON, CSV, TXT ou MD.")
-    exp_p.add_argument("file", help="Caminho do arquivo de destino.")
+    exp_p = rules_sub.add_parser("export", help="Export links and custom rules to JSON, CSV, TXT, or MD.")
+    exp_p.add_argument("file", help="Destination file path.")
     exp_p.add_argument(
         "--format",
         choices=["json", "csv", "txt", "md"],
         default="json",
-        help="Formato de exportação (json, csv, txt ou md).",
+        help="Export format (json, csv, txt, or md).",
     )
-    exp_p.add_argument("--overwrite", action="store_true", help="Confirma sobrescrita se o arquivo existir.")
+    exp_p.add_argument("--overwrite", action="store_true", help="Allow replacing an existing file.")
 
-    rules_sub.add_parser("plugins", help="Lista plugins Python presentes na pasta local (sem executá-los).")
+    rules_sub.add_parser("plugins", help="List local Python plugins without running them.")
 
-    exceptions_parser = subparsers.add_parser("exceptions", help="Administra exceções exatas para alertas de links.")
+    exceptions_parser = subparsers.add_parser("exceptions", help="Manage exact exceptions for link alerts.")
     exceptions_sub = exceptions_parser.add_subparsers(dest="exceptions_action", required=True)
-    exceptions_sub.add_parser("list", help="Lista domínios e URLs permitidos.")
-    exception_add = exceptions_sub.add_parser("add", help="Adiciona exceção exata de domínio ou URL.")
+    exceptions_sub.add_parser("list", help="List allowed domains and URLs.")
+    exception_add = exceptions_sub.add_parser("add", help="Add an exact domain or URL exception.")
     exception_add.add_argument("kind", choices=["domain", "url"])
     exception_add.add_argument("value")
-    exception_add.add_argument("--reason", default="", help="Motivo documentado do falso positivo.")
-    exception_remove = exceptions_sub.add_parser("remove", help="Remove uma exceção pelo ID.")
+    exception_add.add_argument("--reason", default="", help="Documented reason for the false positive.")
+    exception_remove = exceptions_sub.add_parser("remove", help="Remove an exception by ID.")
     exception_remove.add_argument("id")
 
-    app_plg = rules_sub.add_parser("approve-plugin", help="Aprova explicitamente um plugin Python local por SHA-256.")
-    app_plg.add_argument("filename", help="Nome do arquivo .py dentro da pasta plugins.")
-    app_plg.add_argument("--consent", required=True, help=f"Informe '{PLUGIN_CONSENT_TOKEN}'.")
+    app_plg = rules_sub.add_parser("approve-plugin", help="Explicitly approve a local Python plugin by SHA-256.")
+    app_plg.add_argument("filename", help="Name of the .py file in the plugins directory.")
+    app_plg.add_argument("--consent", required=True, help=f"Enter '{PLUGIN_CONSENT_TOKEN}'.")
 
-    about_parser = subparsers.add_parser("about", help="Exibe informações do projeto, licença e link de doação.")
+    about_parser = subparsers.add_parser("about", help="Show project, license, and donation information.")
     about_parser.add_argument(
         "--open-donate",
         action="store_true",
-        help="Abre o link oficial de doação do PayPal no navegador.",
+        help="Open the official PayPal donation link in a browser.",
     )
 
     return parser
@@ -1136,15 +1142,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         return run_menu(Path(args.data_dir) if args.data_dir else None,
                         Path(args.progress_log) if args.progress_log else None)
 
-    if args.command == "ui":
-        from suiteplay.tui import SuitePlayApp
-
-        target = getattr(args, "target", None)
-        data_dir = Path(args.data_dir) if args.data_dir else None
-        app = SuitePlayApp(initial_target=target, data_dir=data_dir)
-        app.run()
-        return 0
-
     if args.command == "scan":
         return cmd_scan(args)
 
@@ -1160,7 +1157,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             create_mcp_server(data_dir=Path(args.data_dir) if args.data_dir else None).run(transport="stdio")
         except ModuleNotFoundError as exc:
             if exc.name == "mcp" or (exc.name and exc.name.startswith("mcp.")):
-                print("Instale a integração MCP com `pip install 'suite-play[mcp]'`.", file=sys.stderr)
+                print("Install the MCP integration with `pip install 'suite-play[mcp]'`.", file=sys.stderr)
                 return 2
             raise
         return 0
@@ -1174,8 +1171,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "freezer":
         vault = FreezerVault(data_dir=Path(args.data_dir) if args.data_dir else None)
         if args.freezer_action == "list":
-            table = Table(title="Geladeira Suite Play")
-            for name in ("ID", "Arquivo original", "SHA-256", "Congelado em"):
+            table = Table(title="Suite Play Freezer")
+            for name in ("ID", "Original file", "SHA-256", "Frozen at"):
                 table.add_column(name)
             for item in vault.load_entries(only_frozen=True):
                 table.add_row(item.freeze_id, rich_escape(item.original_path), item.sha256, item.frozen_at)

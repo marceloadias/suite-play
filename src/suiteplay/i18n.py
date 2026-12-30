@@ -1,45 +1,18 @@
-"""Sistema simples de internacionalização (i18n) com Português (pt-BR) como idioma padrão.
-
-Estruturado para permitir adição futura de outros idiomas (ex.: en-US, es-ES) via dicionários JSON.
-"""
+"""Small localization catalog with American English (en-US) as the default."""
 
 from __future__ import annotations
 
 from typing import Dict
 
 MESSAGES: Dict[str, Dict[str, str]] = {
-    "pt-BR": {
-        "app.title": "Suite Play",
-        "app.subtitle": "Suíte de proteção para skills, IAs e .MD (Scanner Heurístico 100% Local e Sem IA)",
-        "app.disclaimer": (
-            "AVISO HEURÍSTICO: Cada detecção abaixo é um INDÍCIO técnico que requer revisão humana. "
-            "A presença de um alerta não confirma infecção maliciosa, nem a ausência garante segurança absoluta."
-        ),
-        "app.footer_credit": "Projeto independente brasileiro, criado por Marcelo Augusto Dias.",
-        "severity.info": "Informativa",
-        "severity.low": "Baixa",
-        "severity.medium": "Média",
-        "severity.high": "Alta",
-        "category.suspicious_links": "Links e Domínios Suspeitos",
-        "category.prompt_injection": "Prompt Injection e Autoridade",
-        "category.credential_access": "Credenciais, Chaves e Segredos",
-        "category.command_execution": "Download, Execução e Transmissão",
-        "category.obfuscation": "Conteúdo Escondido ou Ofuscado",
-        "category.sensitive_refs": "Ferramentas e Caminhos Sensíveis",
-        "category.custom": "Regra / Lista Personalizada",
-        "category.plugin": "Plugin Local (Ativado pelo Usuário)",
-        "scan.starting": "Iniciando varredura heurística local...",
-        "scan.cancelled": "Varredura cancelada pelo usuário.",
-        "scan.completed": "Varredura concluída com sucesso.",
-    },
     "en-US": {
         "app.title": "Suite Play",
-        "app.subtitle": "Protection suite for skills, AIs, and .MD files (100% Offline Heuristic Scanner, No AI)",
+        "app.subtitle": "Local security scanner for skills and text files",
         "app.disclaimer": (
             "HEURISTIC NOTICE: Every detection is an indicator requiring human review, "
             "not a definitive confirmation of malicious infection."
         ),
-        "app.footer_credit": "Projeto independente brasileiro, criado por Marcelo Augusto Dias.",
+        "app.footer_credit": "Independent project by Marcelo Augusto Dias.",
         "severity.info": "Info",
         "severity.low": "Low",
         "severity.medium": "Medium",
@@ -58,11 +31,11 @@ MESSAGES: Dict[str, Dict[str, str]] = {
     },
 }
 
-_CURRENT_LOCALE = "pt-BR"
+_CURRENT_LOCALE = "en-US"
 
 
 def set_locale(locale: str) -> None:
-    """Altera o idioma ativo caso exista suporte; mantém pt-BR como fallback."""
+    """Set the active language when supported; use en-US as fallback."""
     global _CURRENT_LOCALE
     if locale in MESSAGES:
         _CURRENT_LOCALE = locale
@@ -73,7 +46,7 @@ def get_locale() -> str:
 
 
 def t(key: str, locale: str | None = None) -> str:
-    """Traduz uma chave para o idioma atual com fallback seguro para pt-BR."""
+    """Translate a key using en-US as the safe fallback."""
     lang = locale or _CURRENT_LOCALE
-    catalog = MESSAGES.get(lang, MESSAGES["pt-BR"])
-    return catalog.get(key, MESSAGES["pt-BR"].get(key, key))
+    catalog = MESSAGES.get(lang, MESSAGES["en-US"])
+    return catalog.get(key, MESSAGES["en-US"].get(key, key))

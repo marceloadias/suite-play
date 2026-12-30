@@ -312,7 +312,7 @@ class SkillScanner:
                 file_path=str(file_path),
                 relative_path=rel_path,
                 size_bytes=0,
-                error=f"Não foi possível acessar metadados do arquivo: {exc}",
+                error=f"Could not access file metadata: {exc}",
             )
 
         # Só aplica limite de tamanho se o usuário explicitamente configurou max_file_size_bytes > 0
@@ -343,7 +343,7 @@ class SkillScanner:
                 relative_path=rel_path,
                 size_bytes=size_bytes,
                 skipped=True,
-                skip_reason="Arquivo identificado como binário (ignorado por segurança).",
+                skip_reason="Binary file skipped for safety.",
             )
 
         encoding_used, err_mode, had_warnings = detect_encoding_from_sample(sample)
@@ -503,7 +503,7 @@ class SkillScanner:
                                 rule_name=str(item.get("rule_name", f"Plugin {plugin_name}")),
                                 severity=sev,
                                 category=Category.PLUGIN,
-                                description=str(item.get("description", "Indício reportado por plugin local.")),
+                                description=str(item.get("description", "Indicator reported by a local plugin.")),
                                 guidance=str(item.get("guidance", "Revise o trecho reportado pelo plugin local.")),
                                 file_path=str(file_path),
                                 line_number=int(line_no) if isinstance(line_no, int) else None,
@@ -520,8 +520,8 @@ class SkillScanner:
                             rule_name=f"Falha ao executar plugin {plugin_name}",
                             severity=Severity.INFO,
                             category=Category.PLUGIN,
-                            description=f"O plugin local '{plugin_name}' lançou uma exceção: {exc}",
-                            guidance="Revise o código do plugin local na pasta de dados do Suite Play.",
+                            description=f"Local plugin '{plugin_name}' raised an exception: {exc}",
+                            guidance="Review the local plugin code in the Suite Play data directory.",
                             file_path=str(file_path),
                             line_number=None,
                             column_number=None,
@@ -561,7 +561,7 @@ class SkillScanner:
             if freeze_entry is not None:
                 result.freeze_id = freeze_entry.freeze_id
         elif result.has_findings and self.config.auto_freeze_suspicious:
-            result.freeze_message = "Alerta para revisão: sinais insuficientes para congelamento automático."
+            result.freeze_message = "Review alert: insufficient evidence for automatic freezing."
 
         return result
 

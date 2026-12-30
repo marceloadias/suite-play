@@ -344,12 +344,13 @@ def _build_live_dashboard(
         expand=True,
         pad_edge=False,
     )
-    inv_table.add_column("Type", ratio=4)
-    inv_table.add_column("Found", justify="right", width=11)
-    inv_table.add_column("Scanned", justify="right", width=10)
-    inv_table.add_column("Clean", justify="right", style="green", width=8)
-    inv_table.add_column("Alerts", justify="right", style="bold red", width=11)
-    inv_table.add_column("Inj / Inf", justify="right", style="yellow", width=11)
+    compact_devices = bool(devices and 94 <= render_width < 120)
+    inv_table.add_column("Type", ratio=4 if not compact_devices else 2, min_width=10 if compact_devices else None)
+    inv_table.add_column("Found", justify="right", width=8 if compact_devices else 11)
+    inv_table.add_column("Scanned", justify="right", width=8 if compact_devices else 10)
+    inv_table.add_column("Clean", justify="right", style="green", width=7 if compact_devices else 8)
+    inv_table.add_column("Alerts", justify="right", style="bold red", width=7 if compact_devices else 11)
+    inv_table.add_column("Inj / Inf", justify="right", style="yellow", width=9 if compact_devices else 11)
 
     short_names = {
         "skills_ai": "Skills",
@@ -390,21 +391,29 @@ def _build_live_dashboard(
         f"[bold yellow]{tinj} / {tinf}[/bold yellow]",
     )
 
-    if devices and render_width >= 120:
+    if devices and render_width >= 94:
         side = Table(title="Devices", box=box.SQUARE, expand=True, pad_edge=False, border_style="bright_black")
-        side.add_column("Device", ratio=2, no_wrap=True, overflow="ellipsis")
-        side.add_column("Progress", ratio=2, no_wrap=True)
-        side.add_column("Alerts", justify="right", width=6)
+        if compact_devices:
+            side.add_column("Drive", width=7, no_wrap=True, overflow="ellipsis")
+            side.add_column("Progress", width=8, no_wrap=True)
+            side.add_column("!", justify="right", width=3)
+        else:
+            side.add_column("Device", ratio=2, no_wrap=True, overflow="ellipsis")
+            side.add_column("Progress", ratio=2, no_wrap=True)
+            side.add_column("Alerts", justify="right", width=6)
         start = max(0, min(active_device - 4, len(devices) - 8))
         for index, device in enumerate(devices[start:start + 8], start):
             if device.phase == "Scanning" and device.found:
                 progress = f"{round(device.scanned * 100 / device.found)}%"
             elif device.phase == "Mapping":
-                progress = f"{device.found} found"
+                progress = (
+                    f"Map {device.found // 1000}k" if compact_devices and device.found >= 1000
+                    else "Map" if compact_devices else f"{device.found} found"
+                )
             elif device.phase == "Done":
                 progress = "100%"
             else:
-                progress = device.phase
+                progress = "Queue" if compact_devices and device.phase == "Waiting" else device.phase
             side.add_row(
                 ("▶ " if index == active_device else "  ") + str(device.path),
                 progress,
@@ -413,8 +422,8 @@ def _build_live_dashboard(
         if len(devices) > start + 8:
             side.add_row("… more", "", "")
         grid = Table.grid(expand=True, padding=(0, 1))
-        grid.add_column(ratio=3, min_width=78)
-        grid.add_column(ratio=1, min_width=34)
+        grid.add_column(ratio=3, min_width=62 if compact_devices else 78)
+        grid.add_column(ratio=1, min_width=27 if compact_devices else 34)
         grid.add_row(inv_table, side)
         renderables: List[object] = [grid]
     else:

@@ -190,11 +190,12 @@ def test_device_progress_sits_beside_fixed_category_table() -> None:
     view.devices[1].scanned = 10
     view.active_device = 1
     view.stage = 2
-    lines = view._render_lines(130, 30)
-    plain = re.sub(r"\x1b\[[0-9;]*m|\x1b\]8;;.*?\x1b\\", "", "\n".join(lines))
-    assert "Type" in plain and "Devices" in plain and "50%" in plain
-    assert any("Current file" in line for line in lines[-3:])
-    assert len(lines) <= 29
+    for columns, rows in ((130, 30), (100, 24)):
+        lines = view._render_lines(columns, rows)
+        plain = re.sub(r"\x1b\[[0-9;]*m|\x1b\]8;;.*?\x1b\\", "", "\n".join(lines))
+        assert "Type" in plain and "Devices" in plain and "50%" in plain
+        assert any("Current file" in line for line in lines[-3:])
+        assert len(lines) <= rows - 1
 
 
 def test_many_progress_events_do_not_clear_or_move_inventory(monkeypatch) -> None:

@@ -1,0 +1,146 @@
+"""Menu principal de texto do Suite Play, sem interface de botões."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from rich.markup import escape as rich_escape
+
+from suiteplay.models import ScanReport
+from suiteplay.reporter import export_infected_summary_table
+from suiteplay.rule_store import RuleStore
+
+
+def run_menu(data_dir: Path | None = None) -> int:
+    # A importação tardia mantém os comandos diretos da CLI independentes do menu.
+    from suiteplay.cli import build_parser, cmd_scan, console, main
+
+    prefix = ["--data-dir", str(data_dir)] if data_dir is not None else []
+    store = RuleStore(data_dir=data_dir)
+    parser = build_parser()
+    last_report: ScanReport | None = None
+
+    def yes(prompt: str) -> bool:
+        return input(prompt).strip().lower() in {"s", "sim"}
+
+    def save_report(report: ScanReport) -> None:
+        formats = {"1": "csv", "2": "json", "3": "md", "4": "txt"}
+        choice = input("Formato: 1 CSV | 2 JSON | 3 Markdown | 4 TXT [1]: ").strip() or "1"
+        suffix = formats.get(choice)
+        if suffix is None:
+            console.print("Formato inválido; nenhum arquivo foi criado.")
+            return
+        default_name = f"tabela_suiteplay_{datetime.now():%Y%m%d_%H%M%S}.{suffix}"
+        raw = input(f"Onde salvar? [./{default_name}]: ").strip().strip('"')
+        destination = Path(raw or default_name).expanduser()
+        if destination.suffix.lower() != f".{suffix}":
+            console.print(f"Use um caminho terminado em .{suffix}.")
+            return
+        overwrite = destination.exists() and yes(f"O arquivo {destination} já existe. Sobrescrever? [s/N] ")
+        ok, message = export_infected_summary_table(report, destination, overwrite=overwrite)
+        console.print(rich_escape(message))
+        if ok:
+            console.print(f"Caminho salvo: {rich_escape(str(destination.resolve()))}")
+
+    def scan() -> ScanReport | None:
+        done, _ = store.is_full_os_baseline_completed()
+        console.print("1. Varredura completa do SO\n2. Arquivo ou pasta")
+        scope = input("Escolha [1/2]: ").strip()
+        if scope not in {"1", "2"}:
+            console.print("Escolha 1 ou 2.")
+            return None
+        if scope == "2" and not done:
+            console.print("Verificação individual bloqueada. Conclua primeiro a varredura completa do SO.")
+            return None
+        if scope == "1":
+            targets = ["--full-system"]
+            console.print("A varredura completa examina os arquivos elegíveis dos discos locais e pode demorar.")
+        else:
+            target = input("Caminho do arquivo ou pasta: ").strip().strip('"')
+            if not target:
+                console.print("Informe um caminho.")
+                return None
+            targets = [target]
+        if not yes("Iniciar varredura? [s/N] "):
+            return None
+        freeze = yes("Congelar automaticamente arquivos suspeitos? [s/N] ")
+        argv = prefix + ["scan", *targets]
+        if not freeze:
+            argv.append("--no-freeze")
+        captured: list[ScanReport] = []
+        cmd_scan(parser.parse_args(argv), report_callback=captured.append, prompt_save_table=False)
+        if not captured:
+            return None
+        report = captured[0]
+        if yes("Salvar a tabela consolidada agora? [s/N] "):
+            save_report(report)
+        return report
+
+    def rules() -> None:
+        console.print("1. Listar regras\n2. Importar lista\n3. Adicionar domínio\n0. Voltar")
+        choice = input("Escolha: ").strip()
+        if choice == "1":
+            main(prefix + ["rules", "list"])
+        elif choice == "2":
+            source = input("Caminho da lista CSV, JSON, MD, TXT ou YAML: ").strip().strip('"')
+            if source:
+                main(prefix + ["rules", "import", source])
+        elif choice == "3":
+            rule_id = input("Código da regra: ").strip()
+            domain = input("Domínio: ").strip()
+            if rule_id and domain:
+                main(prefix + ["rules", "add", "--id", rule_id, "--pattern", domain])
+
+    def freezer() -> None:
+        console.print("1. Listar itens congelados\n2. Descongelar por ID\n0. Voltar")
+        choice = input("Escolha: ").strip()
+        if choice == "1":
+            main(prefix + ["freezer", "list"])
+        elif choice == "2":
+            freeze_id = input("ID do item: ").strip()
+            if freeze_id and yes(f"Restaurar {freeze_id} ao caminho original? [s/N] "):
+                main(prefix + ["freezer", "thaw", freeze_id])
+
+    def help_text() -> None:
+        console.print("/scan       Varrer o SO ou, após o baseline, um arquivo/pasta")
+        console.print("/regras     Listar, importar ou adicionar regras")
+        console.print("/geladeira  Listar ou restaurar itens congelados")
+        console.print("/relatorio  Salvar a tabela da última varredura")
+        console.print("/ajuda      Mostrar estes comandos")
+        console.print("/sair       Encerrar")
+        console.print("Comandos diretos: suiteplay scan --full-system | suiteplay freezer list")
+
+    console.print("Suite Play — menu de texto")
+    done, when = store.is_full_os_baseline_completed()
+    console.print(
+        f"Baseline concluído em {rich_escape(when)}; varreduras individuais liberadas."
+        if done else "Baseline pendente. Execute /scan → 1 para habilitar varreduras individuais."
+    )
+    help_text()
+    while True:
+        try:
+            command = input("suiteplay> ").strip().lower()
+            if command in {"/sair", "sair", "exit", "quit"}:
+                console.print("Até logo.")
+                return 0
+            if command in {"/ajuda", "ajuda", "help", "?"}:
+                help_text()
+            elif command in {"/scan", "scan"}:
+                report = scan()
+                if report is not None:
+                    last_report = report
+            elif command in {"/regras", "regras"}:
+                rules()
+            elif command in {"/geladeira", "geladeira"}:
+                freezer()
+            elif command in {"/relatorio", "relatorio"}:
+                if last_report is None:
+                    console.print("Nenhuma varredura concluída nesta sessão.")
+                else:
+                    save_report(last_report)
+            elif command:
+                console.print("Comando desconhecido. Digite /ajuda.")
+        except (EOFError, KeyboardInterrupt):
+            console.print("\nAté logo.")
+            return 0

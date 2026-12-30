@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import argparse
 import collections
+import os
 import signal
 import sys
 import threading
 import time
 import webbrowser
 from pathlib import Path
-from typing import Deque, Dict, List, Optional
+from typing import Callable, Deque, Dict, List, Optional
 
 from rich.console import Console, Group
 from rich.live import Live
@@ -46,6 +47,7 @@ from suiteplay.models import (
     GroupStats,
     RuleDefinition,
     ScanConfig,
+    ScanReport,
     Severity,
     create_empty_group_stats,
 )
@@ -65,6 +67,15 @@ def _configure_windows_stdio() -> None:
     for stream in (sys.stdout, sys.stderr):
         if not stream.isatty() and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _supports_live_terminal() -> bool:
+    """Usa animação apenas em terminais com recursos visuais habilitados."""
+    return (
+        sys.stdout.isatty()
+        and os.environ.get("TERM", "").lower() != "dumb"
+        and "NO_COLOR" not in os.environ
+    )
 
 SEVERITY_COLORS = {
     Severity.HIGH: "bold red",
@@ -241,7 +252,11 @@ def _build_live_dashboard(
     return Group(*renderables)
 
 
-def cmd_scan(args: argparse.Namespace) -> int:
+def cmd_scan(
+    args: argparse.Namespace,
+    report_callback: Optional[Callable[[ScanReport], None]] = None,
+    prompt_save_table: bool = True,
+) -> int:
     store = RuleStore(data_dir=Path(args.data_dir) if args.data_dir else None)
 
     enable_plugins = bool(args.enable_plugins)
@@ -297,7 +312,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
             return 2
         scope_desc = " ".join(str(p) for p in valid_targets)
 
-    is_tty = sys.stdout.isatty()
+    is_tty = _supports_live_terminal()
     sev_filter = args.severity.lower() if args.severity else "all"
     cat_filter = args.category.lower() if args.category else "all"
     name_filter = args.filter_name.lower() if args.filter_name else ""
@@ -448,6 +463,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGINT, original_sigint)
     if full_system and not report.cancelled and report.total_examined_count > 0:
         store.mark_full_os_baseline_completed()
+    if report_callback is not None:
+        report_callback(report)
 
     if report.cancelled:
         console.print(f"[bold yellow]! {t('scan.cancelled')} (ESC/Ctrl+C)[/bold yellow]")
@@ -512,7 +529,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         export_failed |= not ok
 
     table_path = args.save_table
-    if report.files_with_alerts and not table_path and not args.csv and not args.json and sys.stdin.isatty():
+    if prompt_save_table and report.files_with_alerts and not table_path and not args.csv and not args.json and sys.stdin.isatty():
         try:
             if input("Deseja salvar esta tabela agora? [s/N] ").strip().lower() in {"s", "sim"}:
                 table_path = input("Caminho do CSV (vazio = tabela_suiteplay.csv): ").strip() or "tabela_suiteplay.csv"
@@ -652,9 +669,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command")
 
+    subparsers.add_parser("menu", help="Abre o menu principal de texto (sem botões).")
     subparsers.add_parser("mcp", help="Inicia o servidor MCP local via stdio (auditoria sem congelamento).")
 
-    ui_parser = subparsers.add_parser("ui", help="Abre a janela interativa multiplataforma (TUI).")
+    ui_parser = subparsers.add_parser("ui", help="Abre a TUI opcional; o menu de texto é o modo principal.")
     ui_parser.add_argument("target", nargs="?", help="Pasta ou arquivo inicial opcional.")
 
     scan_parser = subparsers.add_parser(
@@ -808,7 +826,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command in (None, "ui"):
+    if args.command in (None, "menu"):
+        if args.command is None and not sys.stdin.isatty():
+            parser.print_help()
+            return 0
+        from suiteplay.menu import run_menu
+
+        return run_menu(Path(args.data_dir) if args.data_dir else None)
+
+    if args.command == "ui":
         from suiteplay.tui import SuitePlayApp
 
         target = getattr(args, "target", None)

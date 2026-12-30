@@ -8,8 +8,9 @@ Os créditos de autoria do código e da concepção do projeto pertencem a Marce
 O **Suite Play** ([suiteplay.app](https://suiteplay.app)) é um scanner heurístico e suíte de proteção **100% local, offline e open source** desenvolvido em Python 3 para analisar arquivos de *skills* de agentes de IA (`SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, etc.), prompts e documentos `.MD` / instruções (`.md`, `.txt`, `.yaml`, `.yml`, `.json`, `.py`, `.js`, `.ts`) em busca de **links suspeitos**, **exfiltração de credenciais**, **ofuscação invisível** e **padrões de prompt injection**.
 
 Funciona nativamente em **Windows, Linux e macOS**, oferecendo:
-1. **Interface Interativa Multiplataforma no Terminal (TUI com Textual)** — com suporte a cliques de mouse, atalhos de teclado, escolha de pastas/arquivos, arrastar e soltar caminhos no terminal, abas *"Com alertas"* e *"Sem alertas"*, filtros dinâmicos e administração visual de regras;
-2. **Linha de Comando (CLI com Rich)** — com **carregador animado em tempo real** estilo scanner, ideal para auditoria rápida, scripts locais ou integração em pipelines CI/pre-commit.
+1. **Menu principal de texto** — iniciado com `suiteplay`, usa comandos digitados como `/scan`, `/regras`, `/geladeira` e `/relatorio`, sem botões;
+2. **Comandos diretos de CLI** — `suiteplay scan`, `suiteplay freezer` e `suiteplay rules` para automação, com progresso e tabelas no terminal;
+3. **TUI opcional** — o painel Textual anterior permanece acessível somente por `suiteplay ui`.
 
 ---
 
@@ -25,7 +26,7 @@ O **Suite Play** analisa padrões estáticos explicáveis **sem usar Inteligênc
 ## ✨ Principais Recursos e Garantias de Segurança
 
 - **100% Offline e Privado:** Nenhuma requisição HTTP/DNS é realizada durante a varredura; links encontrados jamais são seguidos.
-- **Zero Execução:** Arquivos são abertos estritamente como bytes/texto com tratamento resiliente de codificação (`UTF-8`, `UTF-8-SIG`, `UTF-16`, `CP1252`, `Latin-1`) e bloqueio automático de binários e arquivos acima do limite configurável (padrão: `2 MB` e profundidade `15`).
+- **Zero Execução:** Arquivos são abertos estritamente como bytes/texto com tratamento resiliente de codificação (`UTF-8`, `UTF-8-SIG`, `UTF-16`, `CP1252`, `Latin-1`) e bloqueio automático de binários. O limite de tamanho é opcional (padrão: sem limite); a profundidade padrão é `25`.
 - **6 Categorias Nativas de Detecção Explicável (`SP-*`):**
   1. **Links e Domínios Suspeitos** (`SP-LNK-*`): coletores de webhook/túneis (`webhook.site`, `ngrok`, `interact.sh`), IPs públicos diretos, encurtadores, imagens Markdown com query strings dinâmicas de exfiltração e credenciais em URLs.
   2. **Prompt Injection e Autoridade Indevida** (`SP-PIJ-*`): comandos em português e inglês para ignorar regras anteriores, revelar o *system prompt*, marcadores falsos `<|im_start|>system` / `[SYSTEM OVERRIDE]` e instruções furtivas (*"não mencione ao usuário"*).
@@ -54,10 +55,10 @@ Execute na raiz do repositório, inclusive quando a `.venv` não contém `pip`:
 $env:UV_CACHE_DIR = Join-Path (Get-Location) '.uv-cache'
 uv sync --extra mcp --extra dev
 uv run --offline --extra mcp --extra dev python -m suiteplay --version
-uv run --offline --extra mcp --extra dev python -m suiteplay mcp
+uv run --offline --extra mcp --extra dev python -m suiteplay
 ```
 
-O último comando fica aguardando mensagens MCP na entrada padrão. Para abrir a TUI, use `uv run --offline --extra mcp --extra dev python -m suiteplay`.
+O último comando abre o menu de texto. Para iniciar o servidor MCP via stdio, use `uv run --offline --extra mcp --extra dev python -m suiteplay mcp`.
 
 ### No Windows (PowerShell)
 
@@ -67,10 +68,10 @@ Set-Location suite-play
 py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[mcp]"
 .\.venv\Scripts\suiteplay.exe --version
-.\.venv\Scripts\suiteplay.exe mcp
+.\.venv\Scripts\suiteplay.exe
 ```
 
-Se o repositório já estiver instalado, entre em sua pasta antes de executar os comandos. Se `py -3` não estiver disponível, use `python` com Python 3.10+ instalado. O último comando inicia o servidor MCP e fica aguardando um cliente; para abrir a interface TUI, execute `.\.venv\Scripts\suiteplay.exe` em vez de `mcp`.
+Se o repositório já estiver instalado, entre em sua pasta antes de executar os comandos. Se `py -3` não estiver disponível, use `python` com Python 3.10+ instalado. O último comando abre o menu de texto; para iniciar o servidor MCP, execute `.\.venv\Scripts\suiteplay.exe mcp`.
 
 ### No Linux e macOS
 
@@ -80,29 +81,26 @@ cd suite-play
 python3 -m venv .venv
 ./.venv/bin/python -m pip install -e '.[mcp]'
 ./.venv/bin/suiteplay --version
-./.venv/bin/suiteplay mcp
+./.venv/bin/suiteplay
 ```
 
-Para abrir a TUI, execute `./.venv/bin/suiteplay`. Para instalar sem MCP, troque `".[mcp]"` ou `'.[mcp]'` por `.`. Para instalar também as dependências de teste, use `".[mcp,dev]"` no PowerShell ou `'.[mcp,dev]'` no Bash.
+O último comando abre o menu de texto; o servidor MCP usa `./.venv/bin/suiteplay mcp`. Para instalar sem MCP, troque `".[mcp]"` ou `'.[mcp]'` por `.`. Para instalar também as dependências de teste, use `".[mcp,dev]"` no PowerShell ou `'.[mcp,dev]'` no Bash.
 
 ---
 
 ## 🖥️ Como Usar
 
-### 1. Modo Interface Interativa (TUI)
+### 1. Menu de texto (modo principal)
 
-Inicie o painel completo do **Suite Play** (funciona com mouse e teclado em qualquer terminal moderno):
+Inicie o **Suite Play** em um terminal e digite o comando desejado:
 
 ```bash
 suiteplay
-# ou apontando diretamente para uma pasta inicial:
-suiteplay ui ./examples/skills_demonstracao
 ```
 
-- Clique em **📁 Escolher Pasta** ou **📄 Escolher Arquivo** (ou arraste e solte o caminho dentro do campo superior).
-- Clique em **▶ Iniciar varredura (F5)** para pastas/arquivos selecionados, ou em **🖥️ Sistema Inteiro em Background (F6)** para examinar todos os discos locais em segundo plano enquanto continua navegando pelas abas do aplicativo (use **⏹ Cancelar / Esc** a qualquer momento).
-- Em uma janela de terminal de pelo menos 80×24, o botão **F6 Varrer SO**, a etapa atual e o log de arquivos ficam visíveis na aba Scanner. Expanda **Opções e exportação** para ajustar a varredura ou salvar os resultados.
-- Alterne entre as abas **⚠️ Com alertas** e **✅ Sem alertas**, filtre por severidade, categoria ou nome e clique em uma linha para ver o trecho, motivo e orientação de revisão.
+Digite `/scan` para escolher entre varrer o SO e verificar um arquivo ou pasta; `/regras` para listar, importar ou adicionar regras; `/geladeira` para listar ou restaurar itens; `/relatorio` para salvar a tabela da última varredura em CSV, JSON, Markdown ou TXT; `/ajuda` para ver os comandos; `/sair` para fechar. O menu pede confirmação antes de iniciar uma varredura, e a opção de congelamento precisa ser escolhida explicitamente nele. A verificação individual continua bloqueada até o baseline completo do SO.
+
+O menu usa texto simples quando a saída é redirecionada ou o terminal não oferece cores. Para alimentar comandos por pipe, execute `suiteplay menu`; `suiteplay` sem argumentos mostra a ajuda se não houver entrada interativa. A TUI anterior continua disponível por `suiteplay ui` como opção secundária.
 
 ### 2. Modo Linha de Comando (CLI com Carregador Animado)
 

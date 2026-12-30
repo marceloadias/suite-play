@@ -18,6 +18,8 @@ Uso:
 
 from __future__ import annotations
 
+import importlib.util
+import hashlib
 import platform
 import shutil
 import subprocess
@@ -39,9 +41,9 @@ def main() -> int:
             print("Build abortado: falha na verificação de higiene de segurança.")
             return chk.returncode
 
-    if shutil.which("pyinstaller") is None:
+    if importlib.util.find_spec("PyInstaller") is None:
         print("PyInstaller não encontrado no ambiente atual.")
-        print("Instale no seu .venv com: pip install pyinstaller")
+        print("Instale no Python usado neste comando com: python -m pip install -e '.[dev]'")
         return 1
 
     os_name = platform.system().lower()
@@ -59,6 +61,8 @@ def main() -> int:
         "--console",
         "--name",
         bundle_name,
+        "--specpath",
+        str(ROOT / "build"),
         "--paths",
         str(ROOT / "src"),
         "--exclude-module",
@@ -83,7 +87,23 @@ def main() -> int:
     print(" ".join(cmd))
     result = subprocess.run(cmd, cwd=str(ROOT), check=False)
     if result.returncode == 0:
-        print(f"\nBuild limpo concluído! Pasta pronta para assinatura/distribuição em: {ROOT / 'dist' / bundle_name}")
+        bundle_dir = ROOT / "dist" / bundle_name
+        for name in ("LICENSE", "README.md"):
+            shutil.copy2(ROOT / name, bundle_dir / name)
+        archive_format = "zip" if os_name == "windows" else "gztar"
+        archive = Path(shutil.make_archive(
+            str(ROOT / "dist" / bundle_name), archive_format,
+            root_dir=ROOT / "dist", base_dir=bundle_name,
+        ))
+        digest = hashlib.sha256()
+        with archive.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+        (ROOT / "dist" / "SHA256SUMS.txt").write_text(
+            f"{digest.hexdigest()}  {archive.name}\n", encoding="utf-8"
+        )
+        print(f"\nBuild limpo concluído: {archive}")
+        print(f"SHA-256: {digest.hexdigest()}")
     return result.returncode
 
 

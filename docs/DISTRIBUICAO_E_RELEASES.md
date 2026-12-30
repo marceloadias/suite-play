@@ -11,7 +11,7 @@ Este documento descreve como gerar os executáveis independentes para **Windows*
 
 ## 1. Empacotamento Local por Sistema Operacional (PyInstaller)
 
-O PyInstaller gera binários nativos de arquivo único (`--onefile`) que já embutem o Python 3, o motor heurístico, o carregador animado `Rich` e a interface interativa `Textual` — permitindo que qualquer pessoa rode o **Suite Play** sem precisar instalar Python.
+O PyInstaller gera uma pasta nativa por sistema (`--onedir`, sem UPX) com Python 3, o scanner e o menu de texto. A TUI opcional também acompanha o pacote e só abre com `suiteplay ui`. Execute o build em cada sistema operacional de destino; um binário Windows não substitui o build Linux ou macOS.
 
 ### Pré-requisito em cada sistema
 
@@ -20,40 +20,40 @@ Ative o ambiente virtual e instale as dependências de desenvolvimento:
 - **Windows (PowerShell):**
   ```powershell
   python -m venv .venv
-  .\.venv\Scripts\pip install -e ".[dev]"
-  python scripts\build_release.py
+  .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+  .\.venv\Scripts\python.exe scripts\build_release.py
   ```
-  Saída esperada: `dist\suiteplay-windows-amd64.exe`
+  Saída esperada: `dist\suiteplay-windows-amd64.zip`, contendo `suiteplay-windows-amd64.exe`, `LICENSE` e `README.md` dentro da pasta do pacote.
 
 - **Linux (Ubuntu / Debian / Fedora / Arch):**
   ```bash
   python3 -m venv .venv
-  ./.venv/bin/pip install -e ".[dev]"
+  ./.venv/bin/python -m pip install -e ".[dev]"
   ./.venv/bin/python scripts/build_release.py
   ```
-  Saída esperada: `dist/suiteplay-linux-x86_64`
+  Saída esperada: `dist/suiteplay-linux-x86_64.tar.gz`.
 
 - **macOS (Apple Silicon / Intel):**
   ```bash
   python3 -m venv .venv
-  ./.venv/bin/pip install -e ".[dev]"
+  ./.venv/bin/python -m pip install -e ".[dev]"
   ./.venv/bin/python scripts/build_release.py
   ```
-  Saída esperada: `dist/suiteplay-darwin-arm64` (ou `x86_64`)
+  Saída esperada: `dist/suiteplay-darwin-arm64.tar.gz` (ou `x86_64`).
 
 ---
 
 ## 2. Geração de Checksums SHA-256 (Transparência e Segurança)
 
-Como o **Suite Play** é uma suíte de proteção e segurança, sempre publique o arquivo `SHA256SUMS.txt` junto com os binários:
+O script de build compacta a pasta completa `--onedir` e gera `dist/SHA256SUMS.txt` com o SHA-256 do pacote. Para conferir o hash separadamente:
 
 - **No Windows (PowerShell):**
   ```powershell
-  Get-FileHash .\dist\* -Algorithm SHA256 | Format-List
+  Get-FileHash .\dist\suiteplay-windows-amd64.zip -Algorithm SHA256
   ```
 - **No Linux / macOS:**
   ```bash
-  shasum -a 256 dist/* > dist/SHA256SUMS.txt
+  shasum -a 256 dist/suiteplay-linux-x86_64.tar.gz
   ```
 
 ---
@@ -68,7 +68,7 @@ Como o **Suite Play** é uma suíte de proteção e segurança, sempre publique 
    git push origin main --tags
    ```
 4. No GitHub, acesse **Releases → Draft a new release**, escolha a tag `v0.1.0` e anexe:
-   - `suiteplay-windows-amd64.exe` (ou `.zip` contendo o `.exe`, `LICENSE` e `README.md`)
+   - `suiteplay-windows-amd64.zip` (incluindo toda a pasta gerada, além de `LICENSE` e `README.md`)
    - `suiteplay-linux-x86_64.tar.gz`
    - `suiteplay-darwin-arm64.tar.gz`
    - `SHA256SUMS.txt`

@@ -109,7 +109,7 @@ Inicie o **Suite Play** em um terminal e digite o comando desejado:
 suiteplay
 ```
 
-Os comandos padrão do menu são `/scan`, `/blacklist`, `/rules`, `/freezer`, `/watch`, `/report`, `/help` e `/exit`. Os nomes anteriores em português continuam como aliases. O menu pede confirmação antes de iniciar uma varredura, e a opção de congelamento precisa ser escolhida explicitamente nele. A verificação individual continua bloqueada até o baseline completo do SO.
+Os comandos padrão do menu são `/scan`, `/blacklist`, `/rules`, `/freezer`, `/watch`, `/report`, `/help`, `/cls` (limpa a tela) e `/exit`. Os nomes anteriores em português continuam como aliases. O menu pede confirmação antes de iniciar uma varredura, e a opção de congelamento precisa ser escolhida explicitamente nele. A verificação individual continua bloqueada até o baseline completo do SO.
 
 O menu usa texto simples quando a saída é redirecionada ou o terminal não oferece cores. Para alimentar comandos por pipe, execute `suiteplay menu`; `suiteplay` sem argumentos mostra a ajuda se não houver entrada interativa. A TUI anterior continua disponível por `suiteplay ui` como opção secundária.
 

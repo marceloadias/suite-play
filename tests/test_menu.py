@@ -54,6 +54,28 @@ def test_menu_keeps_terminal_prompt_inline(tmp_path: Path, monkeypatch) -> None:
     assert prompts == ["suiteplay> "]
 
 
+def test_cls_clears_interactive_terminal(tmp_path: Path, monkeypatch) -> None:
+    prompts = []
+    cleared = []
+    answers = iter(["/cls", "/exit"])
+    monkeypatch.setattr("suiteplay.menu.sys", SimpleNamespace(stdout=SimpleNamespace(isatty=lambda: True)))
+    monkeypatch.setattr("builtins.input", lambda prompt="": prompts.append(prompt) or next(answers))
+    monkeypatch.setattr(cli.console, "clear", lambda: cleared.append(True))
+    assert main(["--data-dir", str(tmp_path / "dados"), "menu"]) == 0
+    assert cleared == [True]
+    assert prompts == ["suiteplay> ", "suiteplay> "]
+
+
+def test_cls_does_not_emit_terminal_codes_into_pipe(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "suiteplay", "--data-dir", str(tmp_path / "dados"), "menu"],
+        input=b"/cls\n/exit\n", capture_output=True, timeout=15,
+    )
+    assert result.returncode == 0
+    assert b"/cls" in result.stdout
+    assert b"\x1b[" not in result.stdout
+
+
 def test_menu_accepts_english_commands(tmp_path: Path, monkeypatch, capsys) -> None:
     answers = iter(["/help", "/rules", "0", "/freezer", "0", "/watch", "1", "/report", "/exit"])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))

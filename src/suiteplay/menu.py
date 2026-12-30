@@ -166,6 +166,7 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
         console.print("/report     Salvar a tabela da última varredura")
         console.print("/watch      Configurar monitoramento automático")
         console.print("/help       Mostrar estes comandos")
+        console.print("/cls        Limpar a tela do terminal")
         console.print("/exit       Encerrar")
         console.print("Aliases anteriores: /regras, /geladeira, /relatorio, /ajuda, /sair")
         console.print("Comandos diretos: suiteplay scan --full-system | suiteplay freezer list")
@@ -185,6 +186,9 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
                 return 0
             if command in {"/help", "/ajuda", "ajuda", "help", "?"}:
                 help_text()
+            elif command in {"/cls", "cls", "/clear", "clear"}:
+                if sys.stdout.isatty():
+                    console.clear()
             elif command in {"/scan", "scan"}:
                 report = scan()
                 if report is not None:

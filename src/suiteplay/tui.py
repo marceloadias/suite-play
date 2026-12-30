@@ -21,6 +21,7 @@ from rich.markup import escape as rich_escape
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.coordinate import Coordinate
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import (
@@ -221,6 +222,7 @@ class SuitePlayApp(App[None]):
     # priority=True garante que ESC pare o scanner mesmo se o foco estiver em um Input ou Tabela!
     BINDINGS = [
         Binding("escape", "cancel_scan", "Stop Scan", priority=True),
+        Binding("ctrl+c", "cancel_scan", "Stop Scan", priority=True),
         Binding("f5", "start_scan", "Scan Selection"),
         Binding("f6", "start_full_system_scan", "Scan System"),
         Binding("ctrl+q", "quit", "Exit"),
@@ -267,10 +269,10 @@ class SuitePlayApp(App[None]):
     #filter-bar Select { width: 22; margin-right: 1; }
     #filter-name-input { width: 1fr; }
     #alerts-table {
-        height: 60%;
+        height: 3fr;
         background: #050608;
     }
-    #summary-table { height: 40%; background: #10151d; }
+    #summary-table { height: 2fr; background: #10151d; }
     #finding-detail-bar {
         height: 3;
         background: #111827;
@@ -406,16 +408,16 @@ class SuitePlayApp(App[None]):
 
                 # ABAIXO: Scanner correndo linha por linha (memória limitada a 250 linhas visíveis)
                 with Vertical(id="bottom-scanner-box"):
-                    yield Static(
-                        "$ ready — F5 scans the selected file or folder | F6 scans the system",
-                        id="live-current-line",
-                    )
                     yield RichLog(
                         id="live-audit-log",
                         max_lines=250,
                         wrap=False,
                         highlight=False,
                         markup=True,
+                    )
+                    yield Static(
+                        "$ ready — F5 scans the selected file or folder | F6 scans the system",
+                        id="live-current-line",
                     )
 
             with TabPane("🧊 Freezer", id="tab-freezer"):
@@ -550,7 +552,6 @@ class SuitePlayApp(App[None]):
 
     def _render_inventory_table(self, stats: Dict[str, GroupStats]) -> None:
         inv = self.query_one("#inventory-table", DataTable)
-        inv.clear()
         short_labels = {
             "skills_ai": "Skills (SKILL/AGENTS...)",
             ".md": "Markdown (.md)",
@@ -562,6 +563,7 @@ class SuitePlayApp(App[None]):
             "outros": "Other scripts/configs",
         }
         tot_found = tot_scan = tot_clean = tot_alert = tot_inj = tot_inf = 0
+        rows: List[tuple[str, ...]] = []
         for key, _ in FILE_GROUP_ORDER:
             st = stats[key]
             tot_found += st.found
@@ -570,22 +572,32 @@ class SuitePlayApp(App[None]):
             tot_alert += st.alerted
             tot_inj += st.injections
             tot_inf += st.infections
-            inv.add_row(
+            rows.append((
                 short_labels.get(key, key),
                 str(st.found),
                 str(st.scanned),
                 str(st.clean),
                 str(st.alerted),
                 f"{st.injections}/{st.infections}",
-            )
-        inv.add_row(
+            ))
+        rows.append((
             "TOTAL IN SCOPE",
             str(tot_found),
             str(tot_scan),
             str(tot_clean),
             str(tot_alert),
             f"{tot_inj}/{tot_inf}",
-        )
+        ))
+        if inv.row_count == 0:
+            for row in rows:
+                inv.add_row(*row)
+            return
+        for row_index, row in enumerate(rows):
+            for column_index, value in enumerate(row):
+                coordinate = Coordinate(row_index, column_index)
+                previous = inv.get_cell_at(coordinate)
+                if previous != value:
+                    inv.update_cell_at(coordinate, value, update_width=len(value) > len(str(previous)))
 
     def _get_paypal_url(self) -> str:
         settings = self.rule_store.load_settings()

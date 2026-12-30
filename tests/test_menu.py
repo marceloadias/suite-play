@@ -42,6 +42,7 @@ def test_menu_accepts_piped_text_commands(tmp_path: Path) -> None:
     assert result.returncode == 0
     output = result.stdout.decode("utf-8")
     assert "/scan" in output and "/geladeira" in output and "Até logo" in output
+    assert output.count("suiteplay>") == 2
     assert "\x1b[" not in output
 
 

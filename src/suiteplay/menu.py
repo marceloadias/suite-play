@@ -21,18 +21,23 @@ def run_menu(data_dir: Path | None = None) -> int:
     parser = build_parser()
     last_report: ScanReport | None = None
 
+    def ask(prompt: str) -> str:
+        # Uma linha completa permite acompanhar o menu em tempo real via Tee-Object.
+        console.print(prompt, markup=False)
+        return input()
+
     def yes(prompt: str) -> bool:
-        return input(prompt).strip().lower() in {"s", "sim"}
+        return ask(prompt).strip().lower() in {"s", "sim"}
 
     def save_report(report: ScanReport) -> None:
         formats = {"1": "csv", "2": "json", "3": "md", "4": "txt"}
-        choice = input("Formato: 1 CSV | 2 JSON | 3 Markdown | 4 TXT [1]: ").strip() or "1"
+        choice = ask("Formato: 1 CSV | 2 JSON | 3 Markdown | 4 TXT [1]: ").strip() or "1"
         suffix = formats.get(choice)
         if suffix is None:
             console.print("Formato inválido; nenhum arquivo foi criado.")
             return
         default_name = f"tabela_suiteplay_{datetime.now():%Y%m%d_%H%M%S}.{suffix}"
-        raw = input(f"Onde salvar? [./{default_name}]: ").strip().strip('"')
+        raw = ask(f"Onde salvar? [./{default_name}]: ").strip().strip('"')
         destination = Path(raw or default_name).expanduser()
         if destination.suffix.lower() != f".{suffix}":
             console.print(f"Use um caminho terminado em .{suffix}.")
@@ -46,7 +51,7 @@ def run_menu(data_dir: Path | None = None) -> int:
     def scan() -> ScanReport | None:
         done, _ = store.is_full_os_baseline_completed()
         console.print("1. Varredura completa do SO\n2. Arquivo ou pasta")
-        scope = input("Escolha [1/2]: ").strip()
+        scope = ask("Escolha [1/2]: ").strip()
         if scope not in {"1", "2"}:
             console.print("Escolha 1 ou 2.")
             return None
@@ -57,7 +62,7 @@ def run_menu(data_dir: Path | None = None) -> int:
             targets = ["--full-system"]
             console.print("A varredura completa examina os arquivos elegíveis dos discos locais e pode demorar.")
         else:
-            target = input("Caminho do arquivo ou pasta: ").strip().strip('"')
+            target = ask("Caminho do arquivo ou pasta: ").strip().strip('"')
             if not target:
                 console.print("Informe um caminho.")
                 return None
@@ -82,39 +87,39 @@ def run_menu(data_dir: Path | None = None) -> int:
             "1. Listar regras\n2. Importar lista de bloqueio\n3. Adicionar domínio suspeito\n"
             "4. Listar exceções\n5. Permitir domínio ou URL\n6. Remover exceção\n0. Voltar"
         )
-        choice = input("Escolha: ").strip()
+        choice = ask("Escolha: ").strip()
         if choice == "1":
             main(prefix + ["rules", "list"])
         elif choice == "2":
-            source = input("Caminho da lista CSV, JSON, MD, TXT ou YAML: ").strip().strip('"')
+            source = ask("Caminho da lista CSV, JSON, MD, TXT ou YAML: ").strip().strip('"')
             if source:
                 main(prefix + ["rules", "import", source])
         elif choice == "3":
-            rule_id = input("Código da regra: ").strip()
-            domain = input("Domínio: ").strip()
+            rule_id = ask("Código da regra: ").strip()
+            domain = ask("Domínio: ").strip()
             if rule_id and domain:
                 main(prefix + ["rules", "add", "--id", rule_id, "--pattern", domain])
         elif choice == "4":
             main(prefix + ["exceptions", "list"])
         elif choice == "5":
-            kind = input("Escopo exato: 1 domínio | 2 URL: ").strip()
+            kind = ask("Escopo exato: 1 domínio | 2 URL: ").strip()
             if kind in {"1", "2"}:
-                value = input("Domínio ou URL: ").strip()
-                reason = input("Motivo da exceção: ").strip()
+                value = ask("Domínio ou URL: ").strip()
+                reason = ask("Motivo da exceção: ").strip()
                 if value and yes("Adicionar esta exceção? [s/N] "):
                     main(prefix + ["exceptions", "add", "domain" if kind == "1" else "url", value, "--reason", reason])
         elif choice == "6":
-            exception_id = input("ID da exceção: ").strip()
+            exception_id = ask("ID da exceção: ").strip()
             if exception_id and yes(f"Remover {exception_id}? [s/N] "):
                 main(prefix + ["exceptions", "remove", exception_id])
 
     def freezer() -> None:
         console.print("1. Listar itens congelados\n2. Descongelar por ID\n0. Voltar")
-        choice = input("Escolha: ").strip()
+        choice = ask("Escolha: ").strip()
         if choice == "1":
             main(prefix + ["freezer", "list"])
         elif choice == "2":
-            freeze_id = input("ID do item: ").strip()
+            freeze_id = ask("ID do item: ").strip()
             if freeze_id and yes(f"Restaurar {freeze_id} ao caminho original? [s/N] "):
                 main(prefix + ["freezer", "thaw", freeze_id])
 
@@ -136,7 +141,7 @@ def run_menu(data_dir: Path | None = None) -> int:
     help_text()
     while True:
         try:
-            command = input("suiteplay> ").strip().lower()
+            command = ask("suiteplay> ").strip().lower()
             if command in {"/sair", "sair", "exit", "quit"}:
                 console.print("Até logo.")
                 return 0

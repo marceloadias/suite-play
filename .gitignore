@@ -20,6 +20,11 @@ dist/
 .pytest_cache/
 .coverage
 htmlcov/
+.worktrees/
+.test_tmp*/
+.suiteplay-test*/
+.uv-cache/
+.python-runtime/
 
 # OS / IDE
 .DS_Store

@@ -209,6 +209,7 @@ class ScanConfig:
     max_file_size_bytes: int = 0  # 0 = Sem limite (lê o arquivo inteiro em streaming)
     max_depth: int = 25
     full_system_mode: bool = False
+    separate_device_roots: Set[str] = field(default_factory=set)
     auto_freeze_suspicious: bool = False  # O núcleo isolado não altera arquivos sem opção explícita da interface
     compact_clean_limit: int = 5000  # Limita retenção em RAM de arquivos limpos em varreduras gigantes do SO
     enable_python_plugins: bool = False

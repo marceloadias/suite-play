@@ -16,7 +16,7 @@ from suiteplay.rule_store import RuleStore
 
 def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> int:
     # A importação tardia mantém os comandos diretos da CLI independentes do menu.
-    from suiteplay.cli import build_parser, choose_and_thaw, cmd_scan, console, main
+    from suiteplay.cli import build_parser, choose_and_thaw, cmd_scan, console, get_system_scan_roots, main
     from suiteplay.freezer import FreezerVault
 
     prefix = ["--data-dir", str(data_dir)] if data_dir is not None else []
@@ -67,7 +67,24 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
             return None
         if scope == "1":
             targets = ["--full-system"]
-            console.print("The full scan checks eligible files on local drives and may take a while.")
+            devices = get_system_scan_roots()
+            console.print("Mounted devices:")
+            for number, device in enumerate(devices, 1):
+                console.print(f"{number}. {rich_escape(str(device))}")
+            if len(devices) > 1:
+                selected = ask("Devices to scan [all] or numbers separated by commas: ").strip().lower()
+                if selected not in {"", "all", "a"}:
+                    try:
+                        indexes = [int(value.strip()) for value in selected.split(",")]
+                    except ValueError:
+                        console.print("Enter all or device numbers from the list.")
+                        return None
+                    if not indexes or any(index < 1 or index > len(devices) for index in indexes):
+                        console.print("Enter all or device numbers from the list.")
+                        return None
+                    for index in dict.fromkeys(indexes):
+                        targets.extend(["--device", str(devices[index - 1])])
+            console.print("Devices are scanned one at a time. A partial selection does not complete the OS baseline.")
         else:
             target = ask("File or directory path: ").strip().strip('"')
             if not target:

@@ -224,6 +224,10 @@ class SkillScanner:
             else set()
         )
         protected_lower = set(SYSTEM_PROTECTED_OR_VIRTUAL_DIRS)
+        device_roots = {
+            os.path.normcase(os.path.normpath(path))
+            for path in self.config.separate_device_roots
+        }
         freezer_root = self.freezer_vault.freezer_dir.resolve() if self.freezer_vault else None
 
         effective_max_depth = (
@@ -277,6 +281,7 @@ class SkillScanner:
                         for d in dirs
                         if d.lower() not in protected_lower
                         and (not ignored_lower or d.lower() not in ignored_lower)
+                        and os.path.normcase(os.path.normpath(str(root_path / d))) not in device_roots
                         and not (freezer_root and (root_path / d).resolve() == freezer_root)
                     ]
 

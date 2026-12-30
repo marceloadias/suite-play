@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import string
 import sys
 from pathlib import Path
@@ -46,12 +47,7 @@ def get_user_data_dir(custom_dir: Path | None = None) -> Path:
 
 
 def get_system_scan_roots() -> List[Path]:
-    """Descobre todas as raízes/unidades locais do sistema operacional de forma segura
-    (sem usar ctypes/winreg/subprocess, mantendo 100% de conformidade com antivírus).
-
-    - Windows: Todas as unidades montadas acessíveis (ex.: C:\\, D:\\).
-    - Linux / macOS: Raiz '/' (o scanner ignora automaticamente pseudo-filesystems como /proc, /sys, /dev).
-    """
+    """List accessible scan roots, including mounted volumes where available."""
     if sys.platform == "win32":
         roots: List[Path] = []
         listdrives = getattr(os, "listdrives", None)
@@ -71,9 +67,55 @@ def get_system_scan_roots() -> List[Path]:
                         roots.append(p)
                 except OSError:
                     continue
+        listvolumes = getattr(os, "listvolumes", None)
+        listmounts = getattr(os, "listmounts", None)
+        if callable(listvolumes) and callable(listmounts):
+            for volume in listvolumes():
+                try:
+                    mounts = listmounts(volume)
+                except OSError:
+                    continue
+                for mount in mounts:
+                    path = Path(mount)
+                    try:
+                        if path.is_dir():
+                            roots.append(path)
+                    except OSError:
+                        continue
+        roots = list(dict.fromkeys(roots))
         return roots or [Path.home().anchor and Path(Path.home().anchor) or Path("C:\\")]
 
-    return [Path("/")]
+    roots = [Path("/")]
+    if sys.platform == "linux":
+        try:
+            mountinfo = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+        except OSError:
+            mountinfo = ""
+        virtual_types = {
+            "proc", "sysfs", "tmpfs", "devtmpfs", "devpts", "cgroup", "cgroup2",
+            "mqueue", "securityfs", "pstore", "debugfs", "tracefs", "configfs",
+            "fusectl", "hugetlbfs", "ramfs", "autofs", "binfmt_misc",
+            "squashfs", "nsfs", "bpf", "efivarfs", "selinuxfs", "rpc_pipefs",
+        }
+        for line in mountinfo.splitlines():
+            before, separator, after = line.partition(" - ")
+            fields = before.split()
+            details = after.split()
+            if not separator or len(fields) < 5 or not details or details[0] in virtual_types:
+                continue
+            mount = re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), fields[4])
+            path = Path(mount)
+            if path == Path("/") or any(path == blocked or blocked in path.parents for blocked in (Path("/proc"), Path("/sys"), Path("/dev"), Path("/snap"))):
+                continue
+            if path.is_dir():
+                roots.append(path)
+    elif sys.platform == "darwin":
+        volumes = Path("/Volumes")
+        try:
+            roots.extend(path for path in volumes.iterdir() if path.is_dir() and path.is_mount())
+        except OSError:
+            pass
+    return list(dict.fromkeys(roots))
 
 
 def build_paypal_donation_url(

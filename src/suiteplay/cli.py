@@ -23,10 +23,12 @@ import sys
 import threading
 import time
 import webbrowser
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Deque, Dict, List, Optional
 
 from rich.console import Console, Group
+from rich import box
 from rich.markup import escape as rich_escape
 from rich.panel import Panel
 from rich.padding import Padding
@@ -235,6 +237,83 @@ def _result_status(result: FileScanResult) -> str:
     return "OK"
 
 
+@dataclass
+class _DeviceStatus:
+    path: Path
+    phase: str = "Waiting"
+    found: int = 0
+    scanned: int = 0
+    alerts: int = 0
+
+
+def _merge_group_stats(reports: List[ScanReport], current: Optional[Dict[str, GroupStats]] = None) -> Dict[str, GroupStats]:
+    merged = create_empty_group_stats()
+    for stats in [*(report.group_stats for report in reports), *([current] if current is not None else [])]:
+        for key, item in stats.items():
+            target = merged[key]
+            for field in ("found", "scanned", "clean", "alerted", "injections", "infections"):
+                setattr(target, field, getattr(target, field) + getattr(item, field))
+    return merged
+
+
+def _combine_device_reports(
+    reports: List[ScanReport], targets: List[Path], cancelled: bool, clean_limit: int,
+) -> ScanReport:
+    files: List[FileScanResult] = []
+    omitted = sum(report.omitted_clean_files_count for report in reports)
+    retained_clean = 0
+    for report in reports:
+        for item in report.files:
+            if item.has_findings or item.skipped or item.error or clean_limit == 0 or retained_clean < clean_limit:
+                files.append(item)
+                if not item.has_findings and not item.skipped and not item.error:
+                    retained_clean += 1
+            else:
+                omitted += 1
+    return ScanReport(
+        started_at=reports[0].started_at,
+        finished_at=reports[-1].finished_at,
+        targets=[str(path) for path in targets],
+        cancelled=cancelled,
+        files=files,
+        group_stats=_merge_group_stats(reports),
+        omitted_clean_files_count=omitted,
+    )
+
+
+def _device_key(path: Path | str) -> str:
+    return str(path).rstrip("\\/").casefold()
+
+
+def _select_devices(available: List[Path], requested: List[str]) -> tuple[List[Path], bool]:
+    if not requested:
+        return available, True
+    by_key = {_device_key(path): path for path in available}
+    chosen: List[Path] = []
+    seen: set[str] = set()
+    for value in requested:
+        if value.isdigit() and 1 <= int(value) <= len(available):
+            value = str(available[int(value) - 1])
+        key = _device_key(value)
+        path = by_key.get(key)
+        if path is None:
+            candidate = Path(value).expanduser()
+            try:
+                is_mounted = candidate.is_dir() and (
+                    candidate.is_mount() or (sys.platform == "win32" and value.startswith("\\\\"))
+                )
+            except OSError:
+                is_mounted = False
+            if not is_mounted:
+                raise ValueError(f"Device is unavailable or not mounted: {value}")
+            path = candidate.resolve()
+            key = _device_key(path)
+        if key not in seen:
+            chosen.append(path)
+            seen.add(key)
+    return chosen, seen == set(by_key)
+
+
 def _live_result_line(result: FileScanResult) -> str:
     return f"[{_result_status(result)}] {result.file_path} ({result.injection_count} injection, {result.infection_count} infection)"
 
@@ -250,6 +329,9 @@ def _build_live_dashboard(
     progress_line: str = "",
     show_findings: bool = True,
     spinner: Spinner | None = None,
+    devices: Optional[List[_DeviceStatus]] = None,
+    active_device: int = 0,
+    render_width: int = 0,
 ) -> Group:
     """Constrói o layout único em memória constante:
     Topo Fixo (Tabela de Quantidades por Tipo + Tabela de Resultados Encontrados)
@@ -308,7 +390,35 @@ def _build_live_dashboard(
         f"[bold yellow]{tinj} / {tinf}[/bold yellow]",
     )
 
-    renderables: List[object] = [inv_table]
+    if devices and render_width >= 120:
+        side = Table(title="Devices", box=box.SQUARE, expand=True, pad_edge=False, border_style="bright_black")
+        side.add_column("Device", ratio=2, no_wrap=True, overflow="ellipsis")
+        side.add_column("Progress", ratio=2, no_wrap=True)
+        side.add_column("Alerts", justify="right", width=6)
+        start = max(0, min(active_device - 4, len(devices) - 8))
+        for index, device in enumerate(devices[start:start + 8], start):
+            if device.phase == "Scanning" and device.found:
+                progress = f"{round(device.scanned * 100 / device.found)}%"
+            elif device.phase == "Mapping":
+                progress = f"{device.found} found"
+            elif device.phase == "Done":
+                progress = "100%"
+            else:
+                progress = device.phase
+            side.add_row(
+                ("▶ " if index == active_device else "  ") + str(device.path),
+                progress,
+                str(device.alerts),
+            )
+        if len(devices) > start + 8:
+            side.add_row("… more", "", "")
+        grid = Table.grid(expand=True, padding=(0, 1))
+        grid.add_column(ratio=3, min_width=78)
+        grid.add_column(ratio=1, min_width=34)
+        grid.add_row(inv_table, side)
+        renderables: List[object] = [grid]
+    else:
+        renderables = [inv_table]
     if progress_line:
         renderables.append(Text(progress_line, style="bold cyan"))
 
@@ -375,6 +485,8 @@ class _InteractiveScanView:
         self.scanned = 0
         self.active = "Mapping files"
         self.alerts: List[FileScanResult] = []
+        self.devices: List[_DeviceStatus] = []
+        self.active_device = 0
         self.selected = -1
         self._screen = DiffScreen(stream)
         self._lock = threading.RLock()
@@ -411,9 +523,46 @@ class _InteractiveScanView:
             self.active = f"Mapping: {path}"
         self.paint()
 
+    def set_devices(self, paths: List[Path]) -> None:
+        with self._lock:
+            self.devices = [_DeviceStatus(path) for path in paths]
+
+    def on_device_start(self, index: int) -> None:
+        with self._lock:
+            self.active_device = index
+            self.devices[index].phase = "Mapping"
+            self.stage = 1
+            self.active = f"Mapping device: {self.devices[index].path}"
+        self.paint(force=True)
+
+    def on_device_mapping(self, count: int) -> None:
+        with self._lock:
+            self.devices[self.active_device].found = count
+        self.paint()
+
+    def on_device_result(self, result: FileScanResult) -> None:
+        with self._lock:
+            device = self.devices[self.active_device]
+            device.phase = "Scanning"
+            device.scanned += 1
+            device.alerts += int(result.has_findings)
+        self.paint()
+
+    def on_device_done(self, cancelled: bool) -> None:
+        with self._lock:
+            self.devices[self.active_device].phase = "Stopped" if cancelled else "Done"
+        self.paint(force=True)
+
+    def update_stats(self, stats: Dict[str, GroupStats]) -> None:
+        with self._lock:
+            self.stats = stats
+        self.paint()
+
     def on_file_progress(self, path: str, percent: int, injections: int, infections: int) -> None:
         with self._lock:
             self.stage = 2
+            if self.devices:
+                self.devices[self.active_device].phase = "Scanning"
             self.active = format_audit_progress_line(
                 path, percent, injections, infections, name_width=36,
             )
@@ -470,10 +619,18 @@ class _InteractiveScanView:
         header = f"Suite Play v{__version__} — [Stage {self.stage}/2] {self.scope}"
         if len(header) > columns - 8:
             header = header[: max(0, columns - 11)] + "..."
-        progress = (
-            _mapping_progress_line(self.mapped, width=20) if self.stage == 1
-            else _overall_progress_line(self.scanned, self.mapped, width=20)
-        )
+        if self.devices:
+            device = self.devices[self.active_device]
+            progress = (
+                _mapping_progress_line(device.found, width=20) if self.stage == 1
+                else _overall_progress_line(device.scanned, device.found, width=20)
+            )
+            progress = f"Device {self.active_device + 1}/{len(self.devices)} | {progress}"
+        else:
+            progress = (
+                _mapping_progress_line(self.mapped, width=20) if self.stage == 1
+                else _overall_progress_line(self.scanned, self.mapped, width=20)
+            )
         if rows < 16:
             selected = self.alerts[self.selected].file_path if self.selected >= 0 else "No alerts"
             renderer.print(Padding(Group(
@@ -487,6 +644,7 @@ class _InteractiveScanView:
         inventory = _build_live_dashboard(
             header, self.stats, collections.deque(), 0, collections.deque(), "",
             include_scanner_box=False, progress_line=progress, show_findings=False,
+            devices=self.devices, active_device=self.active_device, render_width=columns,
         ) if not compact else Padding(
             Panel(
                 Text(f"{header}\n{progress}\nScanned: {self.scanned}  Alerts: {len(self.alerts)}", no_wrap=True, overflow="ellipsis"),
@@ -537,6 +695,14 @@ def cmd_scan(
     report_callback: Optional[Callable[[ScanReport], None]] = None,
     prompt_save_table: bool = True,
 ) -> int:
+    if args.list_devices:
+        console.print("Available scan devices:")
+        for number, root in enumerate(get_system_scan_roots(), 1):
+            console.print(f"{number}. {rich_escape(str(root))}")
+        return 0
+    if args.devices and args.targets:
+        console.print("[red]Use --device with --full-system, without file or directory targets.[/red]")
+        return 2
     store = RuleStore(data_dir=Path(args.data_dir) if args.data_dir else None)
 
     enable_plugins = bool(args.enable_plugins)
@@ -550,7 +716,7 @@ def cmd_scan(
         consent_token = args.plugin_consent
 
     # Se nenhum alvo for passado na CLI, inicia automaticamente varrendo o SO do usuário!
-    full_system = bool(args.full_system) or not bool(args.targets)
+    full_system = bool(args.full_system) or bool(args.devices) or not bool(args.targets)
     if not full_system and not store.is_full_os_baseline_completed()[0]:
         console.print("[yellow]🔒 Suite Play safety rule: complete `suiteplay scan --full-system` before scanning individual files or folders.[/yellow]")
         return 2
@@ -578,9 +744,17 @@ def cmd_scan(
 
     signal.signal(signal.SIGINT, _handle_sigint)
 
+    full_baseline_scope = False
     if full_system:
-        valid_targets = get_system_scan_roots()
-        scope_desc = "Operating system (" + ", ".join(str(r) for r in valid_targets) + ") [background — may take longer]"
+        all_roots = get_system_scan_roots()
+        try:
+            valid_targets, full_baseline_scope = _select_devices(all_roots, args.devices)
+        except ValueError as exc:
+            console.print(f"[red]{rich_escape(str(exc))}[/red]")
+            signal.signal(signal.SIGINT, original_sigint)
+            return 2
+        config.separate_device_roots = {str(path) for path in all_roots}
+        scope_desc = "Devices (" + ", ".join(str(r) for r in valid_targets) + ") [sequential scan]"
     else:
         targets = [Path(p).expanduser() for p in (args.targets or [])]
         for m in [str(p) for p in targets if not p.exists()]:
@@ -625,8 +799,15 @@ def cmd_scan(
     def _log_result(done: int, total: int) -> None:
         nonlocal last_logged_at
         now = time.monotonic()
-        if now - last_logged_at >= 2 or done == total:
-            _log_progress("scan", done=done, total=total, percent=round(done * 100 / total) if total else 0)
+        current_done = device_scanned if full_system else done
+        current_total = device_found if full_system else total
+        if now - last_logged_at >= 2 or current_done == current_total:
+            fields: Dict[str, object] = {}
+            if full_system:
+                fields = {"device": str(valid_targets[current_device_index]), "device_index": current_device_index + 1,
+                          "device_count": len(valid_targets), "overall_done": done}
+            _log_progress("scan", done=current_done, total=current_total,
+                          percent=round(current_done * 100 / current_total) if current_total else 0, **fields)
             last_logged_at = now
 
     sev_filter = args.severity.lower() if args.severity else "all"
@@ -635,12 +816,24 @@ def cmd_scan(
 
     mapped_count = 0
     scanned_count = 0
+    current_device_index = 0
+    device_found = 0
+    device_scanned = 0
     terminal_size = shutil.get_terminal_size((100, 30))
     interactive_view = (
         _InteractiveScanView(sys.stdout, scope_desc, create_empty_group_stats())
         if _supports_live_terminal() and terminal_size.columns >= 94 and terminal_size.lines >= 24
         else None
     )
+    if interactive_view is not None and full_system:
+        interactive_view.set_devices(valid_targets)
+
+    def _device_progress() -> str:
+        return (
+            f"Device {current_device_index + 1}/{len(valid_targets)} "
+            f"{valid_targets[current_device_index]} | "
+            + _overall_progress_line(device_scanned, device_found, width=20)
+        )
 
     # Pipes and small terminals retain plain append-only output.
     stage2_printed = False
@@ -660,7 +853,8 @@ def cmd_scan(
             filename = Path(fpath).name
             if len(filename) > 18:
                 filename = "..." + filename[-15:]
-            line = f"{_overall_progress_line(scanned_count, mapped_count, width=20)} | {filename} {pct}%"
+            progress = _device_progress() if full_system else _overall_progress_line(scanned_count, mapped_count, width=20)
+            line = f"{progress} | {filename} {pct}%"
             console.print(Text(line, style="bold cyan", no_wrap=True, overflow="ellipsis"))
             last_scan_notice = now
 
@@ -683,8 +877,8 @@ def cmd_scan(
         if (not name_filter or name_filter in res.file_path.lower()) and res.has_findings:
             console.print(f"[bold red]→ {rich_escape(_live_result_line(res))}[/bold red]")
         now = time.monotonic()
-        if now - last_scan_notice >= 5 or scanned_count == mapped_count:
-            console.print(_overall_progress_line(scanned_count, mapped_count))
+        if now - last_scan_notice >= 5 or (device_scanned == device_found if full_system else scanned_count == mapped_count):
+            console.print(_device_progress() if full_system else _overall_progress_line(scanned_count, mapped_count))
             last_scan_notice = now
 
     def _on_disc_plain(_c: int, _g_stats: Dict[str, GroupStats], _l: str) -> None:
@@ -696,7 +890,7 @@ def cmd_scan(
             return
         now = time.monotonic()
         if _c == 1 or now - last_discovery_notice >= 5:
-            console.print(_mapping_progress_line(_c))
+            console.print(_mapping_progress_line(device_found if full_system else _c))
             last_discovery_notice = now
 
     with interactive_view if interactive_view is not None else contextlib.nullcontext():
@@ -707,18 +901,96 @@ def cmd_scan(
         if interactive_view is None:
             console.print(f"→ [Stage 1/2] Mapping files: {rich_escape(scope_desc)}")
         try:
-            report = scanner.scan_targets(
-                targets=valid_targets,
-                cancel_event=cancel_event,
-                live_result_callback=_on_ffin_plain,
-                file_progress_callback=_on_fprog_plain,
-                discovery_callback=_on_disc_plain,
-            )
+            if full_system:
+                device_reports: List[ScanReport] = []
+                retained_clean_total = 0
+                for index, root in enumerate(valid_targets):
+                    current_device_index = index
+                    device_found = 0
+                    device_scanned = 0
+                    current_stats = create_empty_group_stats()
+                    completed_stats = _merge_group_stats(device_reports)
+                    live_stats = _merge_group_stats(device_reports)
+                    completed_found = sum(item.found for item in completed_stats.values())
+
+                    def update_live_stats(stats: Dict[str, GroupStats]) -> None:
+                        for key, item in stats.items():
+                            target = live_stats[key]
+                            base = completed_stats[key]
+                            for field in ("found", "scanned", "clean", "alerted", "injections", "infections"):
+                                setattr(target, field, getattr(base, field) + getattr(item, field))
+
+                    if interactive_view is not None:
+                        interactive_view.on_device_start(index)
+                    else:
+                        console.print(f"→ [Device {index + 1}/{len(valid_targets)}] {rich_escape(str(root))}")
+
+                    def on_device_discovery(count: int, stats: Dict[str, GroupStats], path: str) -> None:
+                        nonlocal device_found, current_stats
+                        device_found = count
+                        current_stats = stats
+                        update_live_stats(stats)
+                        _on_disc_plain(completed_found + count, live_stats, path)
+                        if interactive_view is not None:
+                            interactive_view.on_device_mapping(count)
+
+                    def on_device_result(result: FileScanResult) -> None:
+                        nonlocal device_scanned
+                        device_scanned += 1
+                        if interactive_view is not None:
+                            update_live_stats(current_stats)
+                            interactive_view.update_stats(live_stats)
+                            interactive_view.on_device_result(result)
+                        _on_ffin_plain(result)
+
+                    part = scanner.scan_targets(
+                        targets=[root], cancel_event=cancel_event,
+                        live_result_callback=on_device_result,
+                        file_progress_callback=_on_fprog_plain,
+                        discovery_callback=on_device_discovery,
+                    )
+                    if config.compact_clean_limit > 0:
+                        retained: List[FileScanResult] = []
+                        for item in part.files:
+                            clean = not item.has_findings and not item.skipped and not item.error
+                            if clean and retained_clean_total >= config.compact_clean_limit:
+                                part.omitted_clean_files_count += 1
+                            else:
+                                retained.append(item)
+                                retained_clean_total += int(clean)
+                        part.files = retained
+                    device_reports.append(part)
+                    _log_progress(
+                        "device_summary", device=str(root), found=sum(item.found for item in part.group_stats.values()),
+                        processed=device_scanned, alerts=len(part.files_with_alerts), cancelled=part.cancelled,
+                    )
+                    mapped_count = sum(sum(item.found for item in r.group_stats.values()) for r in device_reports)
+                    if interactive_view is not None:
+                        interactive_view.update_stats(_merge_group_stats(device_reports))
+                        interactive_view.on_device_done(part.cancelled)
+                    if part.cancelled or cancel_event.is_set():
+                        break
+                report = _combine_device_reports(
+                    device_reports, valid_targets,
+                    cancel_event.is_set() or len(device_reports) < len(valid_targets),
+                    config.compact_clean_limit,
+                )
+            else:
+                report = scanner.scan_targets(
+                    targets=valid_targets,
+                    cancel_event=cancel_event,
+                    live_result_callback=_on_ffin_plain,
+                    file_progress_callback=_on_fprog_plain,
+                    discovery_callback=_on_disc_plain,
+                )
         finally:
             stop_esc_watcher.set()
             if esc_watcher is not None:
                 esc_watcher.join(timeout=0.3)
-    console.print(_overall_progress_line(scanned_count, mapped_count))
+    if report.cancelled:
+        console.print(f"Progress: stopped after {scanned_count} of {mapped_count} mapped files in scanned devices")
+    else:
+        console.print(_overall_progress_line(scanned_count, mapped_count))
     # Exibe a tabela consolidada dos tipos encontrados
     console.print(
         _build_live_dashboard(
@@ -739,7 +1011,7 @@ def cmd_scan(
         _log_progress("found", path=found.file_path, status=_result_status(found),
                       injection=found.injection_count, infection=found.infection_count)
     signal.signal(signal.SIGINT, original_sigint)
-    if full_system and not report.cancelled and report.total_examined_count > 0:
+    if full_system and full_baseline_scope and not report.cancelled and report.total_examined_count > 0:
         store.mark_full_os_baseline_completed()
     if report_callback is not None:
         report_callback(report)
@@ -1027,8 +1299,10 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument(
         "--full-system",
         action="store_true",
-        help="Scan the entire operating system across local drives (may take longer).",
+        help="Scan all detected devices sequentially (may take longer).",
     )
+    scan_parser.add_argument("--list-devices", action="store_true", help="List detected mounted devices without scanning.")
+    scan_parser.add_argument("--device", dest="devices", action="append", default=[], help="Mounted device path or number from --list-devices; repeat to select several. A partial scan does not complete the OS baseline.")
     scan_parser.add_argument("--no-recursive", action="store_true", help="Do not include subdirectories.")
     scan_parser.add_argument(
         "--no-ignore-dirs",

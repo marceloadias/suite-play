@@ -180,6 +180,23 @@ def test_interactive_alert_view_keeps_current_file_visible_and_scrolls(monkeypat
     assert opened == [expected]
 
 
+def test_device_progress_sits_beside_fixed_category_table() -> None:
+    view = cli._InteractiveScanView(StringIO(), "Sequential device scan", create_empty_group_stats())
+    view.set_devices([Path("C:/"), Path("D:/")])
+    view.devices[0].phase = "Done"
+    view.devices[0].found = view.devices[0].scanned = 10
+    view.devices[1].phase = "Scanning"
+    view.devices[1].found = 20
+    view.devices[1].scanned = 10
+    view.active_device = 1
+    view.stage = 2
+    lines = view._render_lines(130, 30)
+    plain = re.sub(r"\x1b\[[0-9;]*m|\x1b\]8;;.*?\x1b\\", "", "\n".join(lines))
+    assert "Type" in plain and "Devices" in plain and "50%" in plain
+    assert any("Current file" in line for line in lines[-3:])
+    assert len(lines) <= 29
+
+
 def test_many_progress_events_do_not_clear_or_move_inventory(monkeypatch) -> None:
     output = StringIO()
     monkeypatch.setattr(cli.shutil, "get_terminal_size", lambda _fallback: __import__("os").terminal_size((100, 30)))

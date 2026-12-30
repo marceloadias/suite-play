@@ -87,6 +87,11 @@ Complete one full system scan before scanning individual files or folders. A can
 
 ```text
 suiteplay scan --full-system --no-freeze
+suiteplay scan --list-devices
+suiteplay scan --full-system --device 2 --no-freeze
+suiteplay scan --full-system --device "D:\" --no-freeze
+suiteplay scan --full-system --device "C:\" --device "D:\" --no-freeze
+suiteplay scan --full-system --device /mnt/usb --no-freeze
 suiteplay scan ./my-skills --save-table findings.csv
 suiteplay scan ./my-skills --json report.json --csv report.csv
 suiteplay scan ./my-skills --severity high --fail-on-alerts
@@ -101,6 +106,8 @@ suiteplay about --open-sponsor
 ```
 
 In an interactive terminal with enough room, a fixed dashboard shows category counts, progress, a scrollable list of alerted files, and the current file. Each alert shows its path and links to its containing folder in terminals that support links. Use Up/Down, Page Up/Page Down, Home, or End to browse alerts while scanning; press `O` to open the selected file's folder. Esc stops the scan and Ctrl+C interrupts it. The dashboard updates changed rows and adapts to terminal resizing. Small terminals and redirected output use plain progress lines with full alert paths. The final inventory and consolidated findings appear after the scan. Use `--progress-log path.jsonl` to save machine readable progress events. The menu's `/report` command and CLI `--save-table` save a simple findings list: only the full file path and the line number, one entry per affected line. CSV and JSON are available for this short list. Use `--csv` or `--json` for detailed machine readable scan reports.
+
+Full system scans process detected devices one at a time. The device panel shows each device's status, progress, and alert count beside the category table when the terminal is wide enough. Run `suiteplay scan --list-devices` to see mounted roots, then repeat `--device` with a listed number or path to select a subset. The `/scan` menu offers the same numbered selection. Mounted network drives and SSH filesystems appear when the operating system exposes them as mounted locations; the Linux and macOS lists also include `/`. A subset is an audit and does not unlock individual scanning. Only an uninterrupted scan of every detected device completes the first full system baseline.
 
 Stored API keys, tokens, and credentials alone do not produce an infection alert. The scanner looks for suspicious instructions, execution, or outbound transfer behavior. Alerts remain heuristic indicators for review.
 

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from suiteplay.cli import main as cli_main
@@ -11,6 +14,26 @@ from suiteplay.scanner import SkillScanner
 from suiteplay.rule_store import RuleStore
 from suiteplay.tui import SuitePlayApp
 from textual.widgets import DataTable, RichLog, Static
+
+
+def test_windows_cli_scan_with_cp1252_pipe(tmp_path: Path) -> None:
+    """A CLI deve iniciar e imprimir progresso mesmo com saída cp1252 no PowerShell."""
+    if sys.platform != "win32":
+        return
+    data_dir = tmp_path / "dados"
+    sample = tmp_path / "amostra.md"
+    sample.write_text("# Arquivo de teste\n", encoding="utf-8")
+    RuleStore(data_dir=data_dir).mark_full_os_baseline_completed()
+    env = dict(os.environ, PYTHONIOENCODING="cp1252")
+    completed = subprocess.run(
+        [sys.executable, "-m", "suiteplay", "--data-dir", str(data_dir),
+         "scan", str(sample), "--no-freeze"],
+        capture_output=True, env=env, timeout=20,
+    )
+    assert completed.returncode == 0, completed.stderr.decode("utf-8", errors="replace")
+    output = completed.stdout.decode("utf-8")
+    assert "Etapa 1/2" in output and "Etapa 2/2" in output
+    assert "amostra.md" in output
 
 
 def test_tui_full_scan_progress_visible_in_small_terminal(tmp_path: Path, monkeypatch) -> None:

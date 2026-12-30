@@ -57,6 +57,15 @@ from suiteplay.scanner import SkillScanner, format_audit_progress_line
 
 console = Console(highlight=False, soft_wrap=True)
 
+
+def _configure_windows_stdio() -> None:
+    """Evita falha ao imprimir símbolos Unicode em pipes PowerShell com cp1252."""
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty() and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
 SEVERITY_COLORS = {
     Severity.HIGH: "bold red",
     Severity.MEDIUM: "bold yellow",
@@ -386,6 +395,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # Modo não-TTY (CI, pipes e testes automatizados): saída enxuta sequencial das etapas
         console.print(f"→ [Etapa 1/2] Mapeando arquivos: {rich_escape(scope_desc)}")
         stage2_printed = False
+        last_discovery_notice = 0.0
 
         def _on_ffin_plain(res: FileScanResult) -> None:
             nonlocal stage2_printed
@@ -404,8 +414,13 @@ def cmd_scan(args: argparse.Namespace) -> int:
             console.print(f"[{style}]→ {rich_escape(line_str)}[/{style}]")
 
         def _on_disc_plain(_c: int, g_stats: Dict[str, GroupStats], _l: str) -> None:
-            nonlocal live_stats
+            nonlocal live_stats, last_discovery_notice
             live_stats = g_stats
+            now = time.monotonic()
+            if _c == 1 or now - last_discovery_notice >= 2:
+                noun = "arquivo mapeado" if _c == 1 else "arquivos mapeados"
+                console.print(f"→ [Etapa 1/2] {_c} {noun} (ESC para parar).")
+                last_discovery_notice = now
 
         report = scanner.scan_targets(
             targets=valid_targets,
@@ -788,6 +803,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    _configure_windows_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
 

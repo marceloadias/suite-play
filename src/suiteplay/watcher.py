@@ -144,20 +144,48 @@ class WatchManager:
         self.stop_file.unlink(missing_ok=True)
         scanner = SkillScanner(rule_store=self.store, config=ScanConfig(auto_freeze_suspicious=freeze))
         service = WatchService(scanner, paths)
-        service.prime()
         pid = os.getpid()
         self.pid_file.write_text(json.dumps({"pid": pid}), encoding="utf-8")
         heartbeat_stop = threading.Event()
+        cancel_event = threading.Event()
 
         def heartbeat() -> None:
             while not heartbeat_stop.is_set():
                 self.heartbeat_file.write_text(str(time.time()), encoding="ascii")
+                if self.stop_file.exists():
+                    cancel_event.set()
                 heartbeat_stop.wait(1)
 
         heartbeat_thread = threading.Thread(target=heartbeat, name="suiteplay-watch-heartbeat", daemon=True)
         heartbeat_thread.start()
         self.event("started", paths=[str(p) for p in paths], freeze=freeze)
         try:
+            # Audit the current watch set once so files added after the baseline but
+            # before the monitor started cannot be silently treated as old files.
+            initial_scanner = SkillScanner(rule_store=self.store, config=ScanConfig(auto_freeze_suspicious=False))
+            initial_paths = service.prime()
+            initial_alerts: list[FileScanResult] = []
+            initial_examined = 0
+            last_notice = 0.0
+            for path in initial_paths:
+                if self.stop_file.exists():
+                    break
+                result = initial_scanner.scan_file(path, cancel_event=cancel_event)
+                if not result.skipped and not result.error:
+                    initial_examined += 1
+                    if result.has_findings:
+                        initial_alerts.append(result)
+                now = time.monotonic()
+                if now - last_notice >= 2:
+                    self.event("initial_progress", examined=initial_examined, total=len(initial_paths))
+                    last_notice = now
+            self.event("initial_summary", examined=initial_examined, alerts=len(initial_alerts),
+                       cancelled=self.stop_file.exists())
+            for result in initial_alerts:
+                self.event("found", path=result.file_path, status="ALERTA",
+                           injection=result.injection_count, infection=result.infection_count)
+                if on_result is not None:
+                    on_result(result)
             while not self.stop_file.exists():
                 time.sleep(max(0.2, interval))
                 if self.stop_file.exists():
@@ -213,9 +241,10 @@ class WatchService:
                 continue
         return current
 
-    def prime(self) -> None:
+    def prime(self) -> list[Path]:
         self._known = self._snapshot()
         self._pending.clear()
+        return list(self._known)
 
     def poll(self) -> list[FileScanResult]:
         current = self._snapshot()

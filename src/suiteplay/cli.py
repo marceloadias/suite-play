@@ -52,14 +52,12 @@ from suiteplay.models import (
     ScanConfig,
     ScanReport,
     Severity,
-    create_empty_group_stats,
 )
 from suiteplay.paths import build_paypal_donation_url, get_system_scan_roots
 from suiteplay.reporter import export_infected_summary_table, export_report_csv, export_report_json
 from suiteplay.freezer import FreezerVault
 from suiteplay.rule_store import PLUGIN_CONSENT_TOKEN, RuleStore, normalize_link_exception
 from suiteplay.scanner import SkillScanner, format_audit_progress_line
-from suiteplay.terminal_dashboard import StableDashboard
 
 console = Console(highlight=False, soft_wrap=True)
 
@@ -388,7 +386,6 @@ def cmd_scan(
             return 2
         scope_desc = " ".join(str(p) for p in valid_targets)
 
-    is_tty = _supports_live_terminal() and console.is_terminal and not console.legacy_windows
     progress_log = Path(args.progress_log).expanduser() if args.progress_log else None
     if progress_log is not None:
         try:
@@ -430,182 +427,77 @@ def cmd_scan(
     cat_filter = args.category.lower() if args.category else "all"
     name_filter = args.filter_name.lower() if args.filter_name else ""
 
-    live_stats = create_empty_group_stats()
-    live_findings_deque: Deque[Finding] = collections.deque(maxlen=8)
-    total_live_findings = 0
-    rolling_scanner_lines: Deque[str] = collections.deque(maxlen=5 if is_tty and console.height < 30 else 10)
-    active_line_str = "Preparing stage 1..."
-    stage_title = f"Suite Play v{__version__} — [Stage 1/2] Mapping files in {rich_escape(scope_desc)}"
-    progress_line = _mapping_progress_line(0)
     mapped_count = 0
     scanned_count = 0
 
     esc_watcher = _start_esc_key_watcher(cancel_event, stop_esc_watcher)
 
-    if is_tty:
-        last_refresh = 0.0
-        scan_spinner = Spinner("dots", style="bold cyan")
-        with StableDashboard(console) as live:
-            live.update(_build_live_dashboard(
-                stage_title,
-                live_stats,
-                live_findings_deque,
-                total_live_findings,
-                rolling_scanner_lines,
-                active_line_str,
-                progress_line=progress_line,
-                show_findings=console.height >= 35,
-                spinner=scan_spinner,
-            ))
+    # Stable output for terminals and pipes: no cursor movement or screen redraws.
+    console.print(f"→ [Stage 1/2] Mapping files: {rich_escape(scope_desc)}")
+    stage2_printed = False
+    last_discovery_notice = 0.0
+    last_scan_notice = 0.0
 
-            def _refresh_now(force: bool = False) -> None:
-                nonlocal last_refresh
-                now = time.monotonic()
-                if not force and (now - last_refresh) < 0.25:
-                    return
-                last_refresh = now
-                live.update(
-                    _build_live_dashboard(
-                        stage_title,
-                        live_stats,
-                        live_findings_deque,
-                        total_live_findings,
-                        rolling_scanner_lines,
-                        active_line_str,
-                        progress_line=progress_line,
-                        show_findings=console.height >= 35,
-                        spinner=scan_spinner,
-                    )
-                )
+    def _on_fprog_plain(fpath: str, pct: int, _inj: int, _inf: int) -> None:
+        nonlocal last_scan_notice, stage2_printed
+        if not stage2_printed:
+            stage2_printed = True
+            console.print(f"→ [Stage 2/2] {mapped_count} files found. Scanning line by line:")
+        now = time.monotonic()
+        if now - last_scan_notice >= 5:
+            filename = Path(fpath).name
+            if len(filename) > 18:
+                filename = "..." + filename[-15:]
+            line = f"{_overall_progress_line(scanned_count, mapped_count, width=20)} | {filename} {pct}%"
+            console.print(Text(line, style="bold cyan", no_wrap=True, overflow="ellipsis"))
+            last_scan_notice = now
 
-            def _on_disc(count: int, g_stats: Dict[str, GroupStats], latest: str) -> None:
-                nonlocal live_stats, active_line_str, mapped_count, progress_line
-                live_stats = g_stats
-                mapped_count = count
-                progress_line = _mapping_progress_line(count)
-                _log_mapping(count)
-                active_line_str = f"[Stage 1/2] {count} files found ({Path(latest).name})"
-                _refresh_now(force=False)
+    def _on_ffin_plain(res: FileScanResult) -> None:
+        nonlocal stage2_printed, scanned_count, last_scan_notice
+        scanned_count += 1
+        _log_result(scanned_count, mapped_count)
+        if not stage2_printed:
+            stage2_printed = True
+            found_label = "file found" if mapped_count == 1 else "files found"
+            console.print(f"→ [Stage 2/2] {mapped_count} {found_label}. Scanning line by line:")
+        if res.skipped or res.error:
+            return
+        if (not name_filter or name_filter in res.file_path.lower()) and res.has_findings:
+            console.print(f"[bold red]→ {rich_escape(_live_result_line(res))}[/bold red]")
+        now = time.monotonic()
+        if now - last_scan_notice >= 5 or scanned_count == mapped_count:
+            console.print(_overall_progress_line(scanned_count, mapped_count))
+            last_scan_notice = now
 
-            def _on_fprog(fpath: str, pct: int, inj: int, inf: int) -> None:
-                nonlocal stage_title, active_line_str, progress_line
-                stage_title = f"Suite Play v{__version__} — [Stage 2/2] Scanning {rich_escape(scope_desc)}"
-                progress_line = _overall_progress_line(scanned_count, mapped_count)
-                if pct < 100:
-                    active_line_str = format_audit_progress_line(Path(fpath).name, pct, inj, inf)
-                    _refresh_now(force=False)
+    def _on_disc_plain(_c: int, _g_stats: Dict[str, GroupStats], _l: str) -> None:
+        nonlocal last_discovery_notice, mapped_count
+        mapped_count = _c
+        _log_mapping(_c)
+        now = time.monotonic()
+        if _c == 1 or now - last_discovery_notice >= 5:
+            console.print(_mapping_progress_line(_c))
+            last_discovery_notice = now
 
-            def _on_ffin(res: FileScanResult) -> None:
-                nonlocal total_live_findings, active_line_str, scanned_count, progress_line
-                scanned_count += 1
-                progress_line = _overall_progress_line(scanned_count, mapped_count)
-                _log_result(scanned_count, mapped_count)
-                active_line_str = "Scanning next file..."
-                if res.skipped or res.error:
-                    _refresh_now(force=False)
-                    return
-                if name_filter and name_filter not in res.file_path.lower():
-                    _refresh_now(force=False)
-                    return
-                if res.has_findings or res.is_frozen:
-                    line_done = _live_result_line(res)
-                    rolling_scanner_lines.append(f"[bold red]→ {rich_escape(line_done)}[/bold red]")
-
-                for fn in res.findings:
-                    if (sev_filter == "all" or fn.severity.value == sev_filter) and (
-                        cat_filter == "all" or fn.category.value == cat_filter
-                    ):
-                        total_live_findings += 1
-                        live_findings_deque.append(fn)
-
-                _refresh_now(force=bool(res.findings))
-
-            report = scanner.scan_targets(
-                targets=valid_targets,
-                cancel_event=cancel_event,
-                live_result_callback=_on_ffin,
-                file_progress_callback=_on_fprog,
-                discovery_callback=_on_disc,
-            )
-            live_stats = report.group_stats
-            end_tag = "STOPPED BY USER" if report.cancelled else "COMPLETE"
-            stage_title = f"Suite Play v{__version__} — [{end_tag}] {rich_escape(scope_desc)}"
-            active_line_str = ""
-            progress_line = _overall_progress_line(scanned_count, mapped_count)
-            _refresh_now(force=True)
-        # The alternate screen keeps redraws off the terminal scrollback. Preserve
-        # the final counts in the normal terminal after the live view closes.
-        console.print(_build_live_dashboard(
-            f"Suite Play v{__version__} — Final inventory",
+    report = scanner.scan_targets(
+        targets=valid_targets,
+        cancel_event=cancel_event,
+        live_result_callback=_on_ffin_plain,
+        file_progress_callback=_on_fprog_plain,
+        discovery_callback=_on_disc_plain,
+    )
+    console.print(_overall_progress_line(scanned_count, mapped_count))
+    # Exibe a tabela consolidada dos tipos encontrados
+    console.print(
+        _build_live_dashboard(
+            f"Suite Play v{__version__} — Inventory and Results",
             report.group_stats,
-            collections.deque(),
-            0,
+            collections.deque(report.all_findings[:8]),
+            len(report.all_findings),
             collections.deque(),
             "",
             include_scanner_box=False,
-            show_findings=False,
-            progress_line=progress_line,
-        ))
-    else:
-        # Modo não-TTY (CI, pipes e testes automatizados): saída enxuta sequencial das etapas
-        console.print(f"→ [Stage 1/2] Mapping files: {rich_escape(scope_desc)}")
-        stage2_printed = False
-        last_discovery_notice = 0.0
-        last_scan_notice = 0.0
-
-        def _on_ffin_plain(res: FileScanResult) -> None:
-            nonlocal stage2_printed, scanned_count, last_scan_notice
-            scanned_count += 1
-            _log_result(scanned_count, mapped_count)
-            if not stage2_printed:
-                stage2_printed = True
-                found_label = "file found" if mapped_count == 1 else "files found"
-                console.print(f"→ [Stage 2/2] {mapped_count} {found_label}. Scanning line by line:")
-            if res.skipped or res.error:
-                return
-            if name_filter and name_filter not in res.file_path.lower():
-                return
-            inj = res.injection_count
-            inf = res.infection_count
-            line_str = format_audit_progress_line(Path(res.file_path).name, 100, inj, inf)
-            line_str += f" [{_result_status(res)}]"
-            style = "bold red" if (inj + inf) > 0 else "bright_green"
-            console.print(f"[{style}]→ {rich_escape(line_str)}[/{style}]")
-            now = time.monotonic()
-            if now - last_scan_notice >= 2 or scanned_count == mapped_count:
-                console.print(_overall_progress_line(scanned_count, mapped_count))
-                last_scan_notice = now
-
-        def _on_disc_plain(_c: int, g_stats: Dict[str, GroupStats], _l: str) -> None:
-            nonlocal live_stats, last_discovery_notice, mapped_count
-            live_stats = g_stats
-            mapped_count = _c
-            _log_mapping(_c)
-            now = time.monotonic()
-            if _c == 1 or now - last_discovery_notice >= 2:
-                noun = "file mapped" if _c == 1 else "files mapped"
-                console.print(f"→ [Stage 1/2] {_c} {noun}.")
-                last_discovery_notice = now
-
-        report = scanner.scan_targets(
-            targets=valid_targets,
-            cancel_event=cancel_event,
-            live_result_callback=_on_ffin_plain,
-            discovery_callback=_on_disc_plain,
         )
-        console.print(_overall_progress_line(scanned_count, mapped_count))
-        # Exibe a tabela consolidada dos tipos encontrados
-        console.print(
-            _build_live_dashboard(
-                f"Suite Play v{__version__} — Inventory and Results",
-                report.group_stats,
-                collections.deque(report.all_findings[:8]),
-                len(report.all_findings),
-                collections.deque(),
-                "",
-                include_scanner_box=False,
-            )
-        )
+    )
 
     stop_esc_watcher.set()
     _log_progress("summary", cancelled=report.cancelled, examined=report.total_examined_count,

@@ -66,6 +66,19 @@ def test_live_scanner_has_spinner_and_stable_log_height() -> None:
     assert len(empty_log.splitlines()) == len(one_item_log.splitlines())
 
 
+def test_final_inventory_keeps_counts_without_live_scanner_panel() -> None:
+    output = StringIO()
+    render_console = Console(file=output, width=100, color_system=None)
+    render_console.print(cli._build_live_dashboard(
+        "Final inventory", create_empty_group_stats(), deque(), 0,
+        deque(), "", include_scanner_box=False,
+        progress_line=cli._overall_progress_line(2, 2),
+    ))
+    rendered = output.getvalue()
+    assert "TOTAL" in rendered and "100% (2/2)" in rendered
+    assert "Line by line scanner" not in rendered
+
+
 def test_mapping_bar_moves_without_a_misleading_percentage() -> None:
     start = cli._mapping_progress_line(0)
     moved = cli._mapping_progress_line(128)

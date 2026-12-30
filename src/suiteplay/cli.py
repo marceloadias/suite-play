@@ -459,6 +459,7 @@ def cmd_scan(
             ),
             console=console,
             refresh_per_second=4,
+            screen=True,
             transient=False,
         ) as live:
 
@@ -539,6 +540,19 @@ def cmd_scan(
             active_line_str = ""
             progress_line = _overall_progress_line(scanned_count, mapped_count)
             _refresh_now(force=True)
+        # The alternate screen keeps redraws off the terminal scrollback. Preserve
+        # the final counts in the normal terminal after the live view closes.
+        console.print(_build_live_dashboard(
+            f"Suite Play v{__version__} — Final inventory",
+            report.group_stats,
+            collections.deque(),
+            0,
+            collections.deque(),
+            "",
+            include_scanner_box=False,
+            show_findings=False,
+            progress_line=progress_line,
+        ))
     else:
         # Modo não-TTY (CI, pipes e testes automatizados): saída enxuta sequencial das etapas
         console.print(f"→ [Stage 1/2] Mapping files: {rich_escape(scope_desc)}")

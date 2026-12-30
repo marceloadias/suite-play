@@ -402,7 +402,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
             if not stage2_printed:
                 stage2_printed = True
                 tot_f = sum(v.found for v in live_stats.values())
-                console.print(f"→ [Etapa 2/2] {tot_f} arquivos encontrados. Varrendo linha por linha:")
+                found_label = "arquivo encontrado" if tot_f == 1 else "arquivos encontrados"
+                console.print(f"→ [Etapa 2/2] {tot_f} {found_label}. Varrendo linha por linha:")
             if res.skipped or res.error:
                 return
             if name_filter and name_filter not in res.file_path.lower():

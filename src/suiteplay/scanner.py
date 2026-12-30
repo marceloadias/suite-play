@@ -437,8 +437,9 @@ class SkillScanner:
         try:
             with file_path.open("r", encoding=encoding_used, errors=err_mode, newline="") as tfh:
                 for line_num, raw_line in enumerate(tfh, start=1):
-                    if cancel_event and (line_num % 500 == 0) and cancel_event.is_set():
-                        break
+                    if cancel_event and cancel_event.is_set():
+                        result.skipped = True
+                        return result
 
                     bytes_estimate += len(raw_line.encode("utf-8", errors="ignore"))
                     line_clean = raw_line.rstrip("\r\n")

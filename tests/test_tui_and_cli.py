@@ -172,6 +172,46 @@ def test_tui_progress_storm_keeps_tables_and_current_line_fixed(tmp_path: Path, 
     asyncio.run(_run_ui())
 
 
+def test_tui_escape_stops_an_active_scan(tmp_path: Path, monkeypatch) -> None:
+    data_dir = tmp_path / "data"
+    RuleStore(data_dir=data_dir).mark_full_os_baseline_completed()
+    sample_dir = tmp_path / "samples"
+    sample_dir.mkdir()
+    for index in range(80):
+        (sample_dir / f"clean-{index:02d}.md").write_text("A clean document.\n", encoding="utf-8")
+    original_scan_file = SkillScanner.scan_file
+
+    def slow_scan_file(self, *args, **kwargs):
+        time.sleep(0.02)
+        return original_scan_file(self, *args, **kwargs)
+
+    monkeypatch.setattr(SkillScanner, "scan_file", slow_scan_file)
+
+    async def _run_ui() -> None:
+        app = SuitePlayApp(initial_target=str(sample_dir), data_dir=data_dir)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.click("#chk-auto-freeze")
+            await pilot.click("#btn-start-scan")
+            for _ in range(30):
+                await pilot.pause(0.02)
+                if app.query_one("#inventory-table", DataTable).get_row_at(8)[2] != "0":
+                    break
+            assert app._scanning
+            await pilot.press("escape")
+            app._update_file_progress_ui("late progress event")
+            assert "late progress event" not in str(app.query_one("#live-current-line", Static).render())
+            for _ in range(50):
+                await pilot.pause(0.02)
+                if app.current_report is not None:
+                    break
+            assert app.current_report is not None
+            assert app.current_report.cancelled
+            assert app.current_report.total_examined_count < 80
+            assert "STOPPED BY USER" in str(app.query_one("#live-current-line", Static).render())
+
+    asyncio.run(_run_ui())
+
+
 def test_stage1_grouping_memory_cap_and_esc_key_binding(tmp_path: Path) -> None:
     """Valida classificação de todos os tipos do SO, limite de memória RAM e binding ESC prioritário."""
     assert classify_file_group("SKILL.md") == "skills_ai"

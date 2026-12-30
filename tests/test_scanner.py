@@ -109,6 +109,26 @@ def test_cancellation_stops_scan_cleanly(tmp_path: Path) -> None:
     assert len(report.files) < 10
 
 
+def test_cancellation_inside_file_does_not_report_partial_file_as_complete(tmp_path: Path) -> None:
+    target = tmp_path / "long.md"
+    target.write_text("A clean line.\n" * 2000, encoding="utf-8")
+    cancel_event = threading.Event()
+    percentages: list[int] = []
+
+    def on_file_progress(_path: str, pct: int, _inj: int, _inf: int) -> None:
+        percentages.append(pct)
+        if 5 <= pct < 100:
+            cancel_event.set()
+
+    report = SkillScanner().scan_targets(
+        [target], cancel_event=cancel_event, file_progress_callback=on_file_progress,
+    )
+    assert report.cancelled
+    assert report.total_examined_count == 0
+    assert 100 not in percentages
+    assert target.exists()
+
+
 def test_full_system_streaming_mode_skips_virtual_fs_and_streams_results(tmp_path: Path, monkeypatch) -> None:
     """Valida o modo Sistema Inteiro (full_system_mode=True) em streaming com raízes simuladas."""
     from suiteplay import cli

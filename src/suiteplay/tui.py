@@ -772,10 +772,7 @@ class SuitePlayApp(App[None]):
                 return
             last_prog_tick = now
             line_str = format_audit_progress_line(Path(fpath).name, pct, inj, inf)
-            self.call_from_thread(
-                self.query_one("#live-current-line", Static).update,
-                f"[Stage 2/2] → {line_str}",
-            )
+            self.call_from_thread(self._update_file_progress_ui, f"[Stage 2/2] → {line_str}")
 
         def _on_file_finished(file_res: FileScanResult) -> None:
             if file_res.skipped or file_res.error:
@@ -803,9 +800,14 @@ class SuitePlayApp(App[None]):
 
     def _update_stage1_ui(self, total_found: int, snapshot: Dict[str, GroupStats], short_name: str) -> None:
         self._render_inventory_table(snapshot)
-        self.query_one("#live-current-line", Static).update(
-            f"[Stage 1/2] Mapping system: {total_found} files found ({short_name})"
-        )
+        if not self._cancel_event.is_set():
+            self.query_one("#live-current-line", Static).update(
+                f"[Stage 1/2] Mapping system: {total_found} files found ({short_name})"
+            )
+
+    def _update_file_progress_ui(self, line: str) -> None:
+        if not self._cancel_event.is_set():
+            self.query_one("#live-current-line", Static).update(line)
 
     def _announce_stage2_ui(self, total_found: int, snapshot: Dict[str, GroupStats]) -> None:
         self._render_inventory_table(snapshot)

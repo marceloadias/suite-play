@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import re
+import threading
 from collections import deque
 from io import StringIO
 from pathlib import Path
@@ -118,6 +119,22 @@ def test_mapping_bar_moves_without_a_misleading_percentage() -> None:
     ))
     assert "File mapping" in output.getvalue()
     assert "128 files found" in output.getvalue()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows console keyboard API")
+def test_escape_watcher_reads_console_when_stdin_is_piped(monkeypatch) -> None:
+    import msvcrt
+
+    monkeypatch.setattr(cli.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    monkeypatch.setattr(msvcrt, "kbhit", lambda: True)
+    monkeypatch.setattr(msvcrt, "getch", lambda: b"\x1b")
+    cancel_event = threading.Event()
+    stop_event = threading.Event()
+    watcher = cli._start_esc_key_watcher(cancel_event, stop_event)
+    assert watcher is not None
+    assert cancel_event.wait(1)
+    stop_event.set()
+    watcher.join(timeout=1)
 
 
 def test_plain_output_when_terminal_disables_color(monkeypatch) -> None:

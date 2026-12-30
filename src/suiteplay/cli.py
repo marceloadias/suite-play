@@ -120,7 +120,9 @@ SEVERITY_COLORS = {
 
 def _start_esc_key_watcher(cancel_event: threading.Event, stop_watcher: threading.Event) -> Optional[threading.Thread]:
     """Monitora a tecla ESC (\x1b) de forma não bloqueante e multiplataforma (stdlib pura, sem ctypes)."""
-    if not sys.stdin or not sys.stdin.isatty():
+    # On Windows, msvcrt reads the attached console even when stdin is a pipe.
+    # Only POSIX requires a TTY file descriptor for cbreak mode.
+    if sys.platform != "win32" and (not sys.stdin or not sys.stdin.isatty()):
         return None
 
     def _watch_windows() -> None:
@@ -129,11 +131,14 @@ def _start_esc_key_watcher(cancel_event: threading.Event, stop_watcher: threadin
         except ImportError:
             return
         while not stop_watcher.is_set() and not cancel_event.is_set():
-            if msvcrt.kbhit():
-                ch = msvcrt.getch()
-                if ch == b"\x1b":
-                    cancel_event.set()
-                    return
+            try:
+                if msvcrt.kbhit():
+                    ch = msvcrt.getch()
+                    if ch == b"\x1b":
+                        cancel_event.set()
+                        return
+            except (OSError, ValueError):
+                return  # No attached console (for example, a headless CI job).
             time.sleep(0.04)
 
     def _watch_posix() -> None:

@@ -100,7 +100,7 @@ suiteplay about
 suiteplay about --open-sponsor
 ```
 
-The scan displays stage progress, totals, a spinner beside the active file, and a consolidated table of alerted or frozen items. In a supported interactive terminal, the live dashboard uses a separate screen so its updates do not repeatedly erase the terminal scrollback. After the scan, the final inventory and findings appear in the normal terminal. Only findings are written as individual entries to the progress log. Use `--progress-log path.jsonl` to save progress and summary events. Findings can be exported as CSV, JSON, Markdown, or text from the menu; `--save-table` saves CSV from the CLI. CSV column names and output text use American English.
+The scan displays stage progress, totals, a spinner beside the active file, and a consolidated table of alerted or frozen items. In a supported interactive terminal, the live dashboard uses a separate screen and updates only rows whose content changed, keeping its border and unchanged rows steady. The live scanner log lists findings; clean files update the counts and active-file line without scrolling the log. After the scan, the final inventory and findings appear in the normal terminal. Only findings are written as individual entries to the progress log. Use `--progress-log path.jsonl` to save progress and summary events. Findings can be exported as CSV, JSON, Markdown, or text from the menu; `--save-table` saves CSV from the CLI. CSV column names and output text use American English.
 
 The scanner normally freezes a user file only when its heuristic finds a sufficient combination of signals. A link match alone does not trigger automatic freezing. Built in guards prevent freezing operating system files and Suite Play files.
 

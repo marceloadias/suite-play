@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Callable, Deque, Dict, List, Optional
 
 from rich.console import Console, Group
-from rich.live import Live
 from rich.markup import escape as rich_escape
 from rich.panel import Panel
 from rich.spinner import Spinner
@@ -60,6 +59,7 @@ from suiteplay.reporter import export_infected_summary_table, export_report_csv,
 from suiteplay.freezer import FreezerVault
 from suiteplay.rule_store import PLUGIN_CONSENT_TOKEN, RuleStore, normalize_link_exception
 from suiteplay.scanner import SkillScanner, format_audit_progress_line
+from suiteplay.terminal_dashboard import StableDashboard
 
 console = Console(highlight=False, soft_wrap=True)
 
@@ -388,7 +388,7 @@ def cmd_scan(
             return 2
         scope_desc = " ".join(str(p) for p in valid_targets)
 
-    is_tty = _supports_live_terminal()
+    is_tty = _supports_live_terminal() and console.is_terminal and not console.legacy_windows
     progress_log = Path(args.progress_log).expanduser() if args.progress_log else None
     if progress_log is not None:
         try:
@@ -445,8 +445,8 @@ def cmd_scan(
     if is_tty:
         last_refresh = 0.0
         scan_spinner = Spinner("dots", style="bold cyan")
-        with Live(
-            _build_live_dashboard(
+        with StableDashboard(console) as live:
+            live.update(_build_live_dashboard(
                 stage_title,
                 live_stats,
                 live_findings_deque,
@@ -456,12 +456,7 @@ def cmd_scan(
                 progress_line=progress_line,
                 show_findings=console.height >= 35,
                 spinner=scan_spinner,
-            ),
-            console=console,
-            refresh_per_second=4,
-            screen=True,
-            transient=False,
-        ) as live:
+            ))
 
             def _refresh_now(force: bool = False) -> None:
                 nonlocal last_refresh
@@ -512,11 +507,9 @@ def cmd_scan(
                 if name_filter and name_filter not in res.file_path.lower():
                     _refresh_now(force=False)
                     return
-                inj = res.injection_count
-                inf = res.infection_count
-                line_done = _live_result_line(res)
-                color = "bold red" if (inj + inf) > 0 else "bright_green"
-                rolling_scanner_lines.append(f"[{color}]→ {rich_escape(line_done)}[/{color}]")
+                if res.has_findings or res.is_frozen:
+                    line_done = _live_result_line(res)
+                    rolling_scanner_lines.append(f"[bold red]→ {rich_escape(line_done)}[/bold red]")
 
                 for fn in res.findings:
                     if (sev_filter == "all" or fn.severity.value == sev_filter) and (

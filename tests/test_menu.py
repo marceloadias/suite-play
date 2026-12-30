@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 from collections import deque
 from io import StringIO
 from pathlib import Path
@@ -11,12 +12,14 @@ from types import SimpleNamespace
 
 import pytest
 import suiteplay.cli as cli
-from rich.console import Console
+from rich.console import Console, Group
 from rich.spinner import Spinner
+from rich.text import Text
 from suiteplay.cli import main
 from suiteplay.freezer import FreezerVault
 from suiteplay.models import create_empty_group_stats
 from suiteplay.rule_store import RuleStore
+from suiteplay.terminal_dashboard import StableDashboard
 
 
 def test_default_command_shows_help_without_tty(tmp_path: Path) -> None:
@@ -64,6 +67,64 @@ def test_live_scanner_has_spinner_and_stable_log_height() -> None:
     spinner_positions = [empty_log.index(frame) for frame in "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if frame in empty_log]
     assert spinner_positions and min(spinner_positions) < empty_log.index("sample.md")
     assert len(empty_log.splitlines()) == len(one_item_log.splitlines())
+
+
+def test_live_dashboard_repaints_only_changed_rows() -> None:
+    output = StringIO()
+    render_console = Console(
+        file=output, width=100, height=25, color_system="standard",
+        force_terminal=True, force_interactive=True, legacy_windows=False,
+        no_color=False, _environ={"TERM": "xterm"},
+    )
+    with StableDashboard(render_console, auto_refresh=False) as dashboard:
+        dashboard.update(Group(Text("STATIC GREEN BORDER", style="green"), Text("active one")))
+        before = output.getvalue()
+        dashboard.update(Group(Text("STATIC GREEN BORDER", style="green"), Text("active two")))
+        changed = output.getvalue()[len(before):]
+    assert "active two" in changed
+    assert "STATIC GREEN BORDER" not in changed
+    assert "\x1b[1;1H" not in changed
+    assert "\x1b[2J" not in changed
+
+
+def test_live_dashboard_refreshes_active_row_without_repainting_border() -> None:
+    output = StringIO()
+    render_console = Console(
+        file=output, width=100, height=25, color_system="standard",
+        force_terminal=True, force_interactive=True, legacy_windows=False,
+        no_color=False, _environ={"TERM": "xterm"},
+    )
+    active = Text("file one")
+    with StableDashboard(render_console) as dashboard:
+        dashboard.update(Group(Text("STATIC BORDER", style="green"), active))
+        before = output.getvalue()
+        active.plain = "file two"
+        threading.Event().wait(0.6)
+        changed = output.getvalue()[len(before):]
+    assert "file two" in changed
+    assert "STATIC BORDER" not in changed
+
+
+def test_scan_uses_incremental_dashboard_in_interactive_terminal(tmp_path: Path, monkeypatch) -> None:
+    sample_dir = tmp_path / "samples"
+    sample_dir.mkdir()
+    (sample_dir / "clean.md").write_text("A simple document.\n", encoding="utf-8")
+    output = StringIO()
+    render_console = Console(
+        file=output, width=100, height=35, color_system="standard",
+        force_terminal=True, force_interactive=True, legacy_windows=False,
+        no_color=False, _environ={"TERM": "xterm"},
+    )
+    monkeypatch.setattr(cli, "console", render_console)
+    monkeypatch.setattr(cli, "_supports_live_terminal", lambda: True)
+    monkeypatch.setattr(cli, "get_system_scan_roots", lambda: [sample_dir])
+
+    assert main(["--data-dir", str(tmp_path / "data"), "scan", "--full-system", "--no-freeze"]) == 0
+    rendered = output.getvalue()
+    assert "\x1b[?1049h" in rendered and "\x1b[?1049l" in rendered
+    assert "Final inventory" in rendered
+    assert "Summary:" in rendered and "scanned" in rendered
+    assert "[OK]" not in rendered
 
 
 def test_final_inventory_keeps_counts_without_live_scanner_panel() -> None:

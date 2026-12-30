@@ -102,6 +102,14 @@ Digite `/scan` para escolher entre varrer o SO e verificar um arquivo ou pasta; 
 
 O menu usa texto simples quando a saída é redirecionada ou o terminal não oferece cores. Para alimentar comandos por pipe, execute `suiteplay menu`; `suiteplay` sem argumentos mostra a ajuda se não houver entrada interativa. A TUI anterior continua disponível por `suiteplay ui` como opção secundária.
 
+Para ver a barra fixa e as cores no PowerShell, execute o programa diretamente, sem `Tee-Object`:
+
+```powershell
+& .\.venv\Scripts\suiteplay.exe --progress-log "$env:APPDATA\SuitePlay\progresso.jsonl" menu
+```
+
+O log JSONL registra somente as contagens durante a varredura. Ao final, registra o total analisado e os caminhos com alerta, indicando `ALERTA` ou `CONGELADO`. Arquivos sem alerta não são listados no log. A barra percentual começa na etapa de análise, após terminar o mapeamento e conhecer o total de arquivos.
+
 ### 2. Modo Linha de Comando (CLI com Carregador Animado)
 
 Para escanear pastas, repositórios de skills, documentos `.MD` ou o **sistema inteiro**:

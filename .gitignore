@@ -30,3 +30,5 @@ Thumbs.db
 # Relatórios gerados localmente nos testes manuais
 relatorio_*.json
 relatorio_*.csv
+suiteplay-live.log
+progresso_suiteplay.jsonl

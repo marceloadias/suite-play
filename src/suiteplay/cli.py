@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import json
 import os
 import signal
 import sys
@@ -138,6 +139,30 @@ def _start_esc_key_watcher(cancel_event: threading.Event, stop_watcher: threadin
     return th
 
 
+def _overall_progress_line(done: int, total: int, width: int = 36) -> str:
+    if total <= 0:
+        return "Mapeando arquivos: total ainda desconhecido"
+    done = max(0, min(done, total))
+    percent = round(done * 100 / total)
+    filled = round(done * width / total)
+    return f"Progresso: {'|' * filled}{'.' * (width - filled)} {percent:3d}% ({done}/{total})"
+
+
+def _result_status(result: FileScanResult) -> str:
+    if result.is_frozen:
+        return "CONGELADO"
+    if result.has_findings:
+        return "ALERTA"
+    return "OK"
+
+
+def _live_result_line(result: FileScanResult) -> str:
+    name = Path(result.file_path).name
+    if len(name) > 28:
+        name = "..." + name[-25:]
+    return f"[{_result_status(result)}] {name} ({result.injection_count} injection, {result.infection_count} infection)"
+
+
 def _build_live_dashboard(
     stage_header: str,
     stats: Dict[str, GroupStats],
@@ -146,6 +171,8 @@ def _build_live_dashboard(
     rolling_lines: Deque[str],
     active_line: str,
     include_scanner_box: bool = True,
+    progress_line: str = "",
+    show_findings: bool = True,
 ) -> Group:
     """Constrói o layout único em memória constante:
     Topo Fixo (Tabela de Quantidades por Tipo + Tabela de Resultados Encontrados)
@@ -158,7 +185,7 @@ def _build_live_dashboard(
         expand=True,
         pad_edge=False,
     )
-    inv_table.add_column("Tipo de Arquivo no SO", ratio=4)
+    inv_table.add_column("Tipo", ratio=4)
     inv_table.add_column("Encontrados", justify="right", width=11)
     inv_table.add_column("Analisados", justify="right", width=10)
     inv_table.add_column("Limpos", justify="right", style="green", width=8)
@@ -166,14 +193,14 @@ def _build_live_dashboard(
     inv_table.add_column("Inj / Inf", justify="right", style="yellow", width=11)
 
     short_names = {
-        "skills_ai": "Skills & IA (SKILL.md, AGENTS.md, .cursorrules...)",
-        ".md": "Documentos Markdown (.md)",
-        ".txt": "Textos (.txt)",
-        ".yaml/.yml": "Configs (.yaml / .yml)",
-        ".json": "JSON (.json)",
-        ".py": "Python (.py)",
-        ".js/.ts": "JS / TS (.js / .ts)",
-        "outros": "Outros (.sh, .ps1, .xml...)",
+        "skills_ai": "Skills/IA",
+        ".md": "Markdown",
+        ".txt": "Texto",
+        ".yaml/.yml": "YAML",
+        ".json": "JSON",
+        ".py": "Python",
+        ".js/.ts": "JS/TS",
+        "outros": "Outros",
     }
 
     tf = ts = tc = ta = tinj = tinf = 0
@@ -206,9 +233,11 @@ def _build_live_dashboard(
     )
 
     renderables: List[object] = [inv_table]
+    if progress_line:
+        renderables.append(Text(progress_line, style="bold cyan"))
 
     # Tabela Fixa de Resultados (aparece e cresce no topo à medida que algo é encontrado!)
-    if live_findings:
+    if live_findings and show_findings:
         res_table = Table(
             title=f"⚠ Resultados Encontrados até Agora ({total_findings_count} indício(s) — exibindo últimos {len(live_findings)})",
             header_style="bold red",
@@ -313,6 +342,43 @@ def cmd_scan(
         scope_desc = " ".join(str(p) for p in valid_targets)
 
     is_tty = _supports_live_terminal()
+    progress_log = Path(args.progress_log).expanduser() if args.progress_log else None
+    if progress_log is not None:
+        try:
+            with progress_log.open("a", encoding="utf-8") as log:
+                log.write(json.dumps({"event": "start", "scope": scope_desc}, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            console.print(f"[bold red]Erro no log de progresso:[/bold red] {rich_escape(str(exc))}")
+            signal.signal(signal.SIGINT, original_sigint)
+            return 2
+
+    def _log_progress(event: str, **fields: object) -> None:
+        nonlocal progress_log
+        if progress_log is None:
+            return
+        try:
+            with progress_log.open("a", encoding="utf-8") as log:
+                log.write(json.dumps({"event": event, **fields}, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            console.print(f"[yellow]Log de progresso interrompido:[/yellow] {rich_escape(str(exc))}")
+            progress_log = None
+
+    last_logged_at = 0.0
+
+    def _log_mapping(count: int) -> None:
+        nonlocal last_logged_at
+        now = time.monotonic()
+        if count == 1 or now - last_logged_at >= 2:
+            _log_progress("mapping", found=count)
+            last_logged_at = now
+
+    def _log_result(done: int, total: int) -> None:
+        nonlocal last_logged_at
+        now = time.monotonic()
+        if now - last_logged_at >= 2 or done == total:
+            _log_progress("scan", done=done, total=total, percent=round(done * 100 / total) if total else 0)
+            last_logged_at = now
+
     sev_filter = args.severity.lower() if args.severity else "all"
     cat_filter = args.category.lower() if args.category else "all"
     name_filter = args.filter_name.lower() if args.filter_name else ""
@@ -320,9 +386,12 @@ def cmd_scan(
     live_stats = create_empty_group_stats()
     live_findings_deque: Deque[Finding] = collections.deque(maxlen=8)
     total_live_findings = 0
-    rolling_scanner_lines: Deque[str] = collections.deque(maxlen=10)
+    rolling_scanner_lines: Deque[str] = collections.deque(maxlen=5 if is_tty and console.height < 30 else 10)
     active_line_str = "→ preparando Etapa 1..."
     stage_title = f"Suite Play v{__version__} — [Etapa 1/2] Mapeando arquivos em {rich_escape(scope_desc)}"
+    progress_line = _overall_progress_line(0, 0)
+    mapped_count = 0
+    scanned_count = 0
 
     esc_watcher = _start_esc_key_watcher(cancel_event, stop_esc_watcher)
 
@@ -336,6 +405,8 @@ def cmd_scan(
                 total_live_findings,
                 rolling_scanner_lines,
                 active_line_str,
+                progress_line=progress_line,
+                show_findings=console.height >= 35,
             ),
             console=console,
             refresh_per_second=12,
@@ -356,31 +427,42 @@ def cmd_scan(
                         total_live_findings,
                         rolling_scanner_lines,
                         active_line_str,
+                        progress_line=progress_line,
+                        show_findings=console.height >= 35,
                     )
                 )
 
             def _on_disc(count: int, g_stats: Dict[str, GroupStats], latest: str) -> None:
-                nonlocal live_stats, active_line_str
+                nonlocal live_stats, active_line_str, mapped_count, progress_line
                 live_stats = g_stats
+                mapped_count = count
+                progress_line = f"Mapeando arquivos: {count} encontrados (total ainda desconhecido)"
+                _log_mapping(count)
                 active_line_str = f"→ [Etapa 1/2] {count} arquivos encontrados no SO ({Path(latest).name}) — ESC p/ parar"
                 _refresh_now(force=False)
 
             def _on_fprog(fpath: str, pct: int, inj: int, inf: int) -> None:
-                nonlocal stage_title, active_line_str
+                nonlocal stage_title, active_line_str, progress_line
                 stage_title = f"Suite Play v{__version__} — [Etapa 2/2] Analisando {rich_escape(scope_desc)} (ESC p/ parar)"
+                progress_line = _overall_progress_line(scanned_count, mapped_count)
                 if pct < 100:
                     active_line_str = "→ " + format_audit_progress_line(Path(fpath).name, pct, inj, inf)
                     _refresh_now(force=False)
 
             def _on_ffin(res: FileScanResult) -> None:
-                nonlocal total_live_findings, active_line_str
+                nonlocal total_live_findings, active_line_str, scanned_count, progress_line
+                scanned_count += 1
+                progress_line = _overall_progress_line(scanned_count, mapped_count)
+                _log_result(scanned_count, mapped_count)
                 if res.skipped or res.error:
+                    _refresh_now(force=True)
                     return
                 if name_filter and name_filter not in res.file_path.lower():
+                    _refresh_now(force=False)
                     return
                 inj = res.injection_count
                 inf = res.infection_count
-                line_done = format_audit_progress_line(Path(res.file_path).name, 100, inj, inf)
+                line_done = _live_result_line(res)
                 color = "bold red" if (inj + inf) > 0 else "bright_green"
                 rolling_scanner_lines.append(f"[{color}]→ {rich_escape(line_done)}[/{color}]")
 
@@ -405,20 +487,23 @@ def cmd_scan(
             end_tag = "PARADO PELO USUÁRIO (ESC)" if report.cancelled else "CONCLUÍDO"
             stage_title = f"Suite Play v{__version__} — [{end_tag}] {rich_escape(scope_desc)}"
             active_line_str = ""
+            progress_line = _overall_progress_line(scanned_count, mapped_count)
             _refresh_now(force=True)
     else:
         # Modo não-TTY (CI, pipes e testes automatizados): saída enxuta sequencial das etapas
         console.print(f"→ [Etapa 1/2] Mapeando arquivos: {rich_escape(scope_desc)}")
         stage2_printed = False
         last_discovery_notice = 0.0
+        last_scan_notice = 0.0
 
         def _on_ffin_plain(res: FileScanResult) -> None:
-            nonlocal stage2_printed
+            nonlocal stage2_printed, scanned_count, last_scan_notice
+            scanned_count += 1
+            _log_result(scanned_count, mapped_count)
             if not stage2_printed:
                 stage2_printed = True
-                tot_f = sum(v.found for v in live_stats.values())
-                found_label = "arquivo encontrado" if tot_f == 1 else "arquivos encontrados"
-                console.print(f"→ [Etapa 2/2] {tot_f} {found_label}. Varrendo linha por linha:")
+                found_label = "arquivo encontrado" if mapped_count == 1 else "arquivos encontrados"
+                console.print(f"→ [Etapa 2/2] {mapped_count} {found_label}. Varrendo linha por linha:")
             if res.skipped or res.error:
                 return
             if name_filter and name_filter not in res.file_path.lower():
@@ -426,12 +511,19 @@ def cmd_scan(
             inj = res.injection_count
             inf = res.infection_count
             line_str = format_audit_progress_line(Path(res.file_path).name, 100, inj, inf)
+            line_str += f" [{_result_status(res)}]"
             style = "bold red" if (inj + inf) > 0 else "bright_green"
             console.print(f"[{style}]→ {rich_escape(line_str)}[/{style}]")
+            now = time.monotonic()
+            if now - last_scan_notice >= 2 or scanned_count == mapped_count:
+                console.print(_overall_progress_line(scanned_count, mapped_count))
+                last_scan_notice = now
 
         def _on_disc_plain(_c: int, g_stats: Dict[str, GroupStats], _l: str) -> None:
-            nonlocal live_stats, last_discovery_notice
+            nonlocal live_stats, last_discovery_notice, mapped_count
             live_stats = g_stats
+            mapped_count = _c
+            _log_mapping(_c)
             now = time.monotonic()
             if _c == 1 or now - last_discovery_notice >= 2:
                 noun = "arquivo mapeado" if _c == 1 else "arquivos mapeados"
@@ -444,6 +536,7 @@ def cmd_scan(
             live_result_callback=_on_ffin_plain,
             discovery_callback=_on_disc_plain,
         )
+        console.print(_overall_progress_line(scanned_count, mapped_count))
         # Exibe a tabela consolidada dos tipos encontrados
         console.print(
             _build_live_dashboard(
@@ -458,6 +551,12 @@ def cmd_scan(
         )
 
     stop_esc_watcher.set()
+    _log_progress("summary", cancelled=report.cancelled, examined=report.total_examined_count,
+                  clean=report.total_clean_count, alerts=len(report.files_with_alerts),
+                  frozen=sum(item.is_frozen for item in report.files_with_alerts))
+    for found in report.files_with_alerts:
+        _log_progress("found", path=found.file_path, status=_result_status(found),
+                      injection=found.injection_count, infection=found.infection_count)
     if esc_watcher is not None:
         esc_watcher.join(timeout=0.3)
     signal.signal(signal.SIGINT, original_sigint)
@@ -684,6 +783,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"{__app_name__} {__version__}")
     parser.add_argument("--data-dir", help="Sobrescreve o diretório local de dados/regras.")
+    parser.add_argument("--progress-log", help="Grava contagens durante a varredura e, ao final, somente os itens com alerta em JSONL.")
 
     subparsers = parser.add_subparsers(dest="command")
 
@@ -860,7 +960,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
         from suiteplay.menu import run_menu
 
-        return run_menu(Path(args.data_dir) if args.data_dir else None)
+        return run_menu(Path(args.data_dir) if args.data_dir else None,
+                        Path(args.progress_log) if args.progress_log else None)
 
     if args.command == "ui":
         from suiteplay.tui import SuitePlayApp

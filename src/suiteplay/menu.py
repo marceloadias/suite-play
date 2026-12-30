@@ -12,11 +12,13 @@ from suiteplay.reporter import export_infected_summary_table
 from suiteplay.rule_store import RuleStore
 
 
-def run_menu(data_dir: Path | None = None) -> int:
+def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> int:
     # A importação tardia mantém os comandos diretos da CLI independentes do menu.
     from suiteplay.cli import build_parser, cmd_scan, console, main
 
     prefix = ["--data-dir", str(data_dir)] if data_dir is not None else []
+    if progress_log is not None:
+        prefix.extend(["--progress-log", str(progress_log)])
     store = RuleStore(data_dir=data_dir)
     parser = build_parser()
     last_report: ScanReport | None = None

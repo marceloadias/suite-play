@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 
 from suiteplay.cli import main
@@ -12,7 +13,7 @@ from suiteplay.scanner import SkillScanner
 import threading
 
 
-def test_cli_baseline_then_freeze_export_and_thaw(tmp_path: Path, monkeypatch) -> None:
+def test_cli_baseline_then_freeze_export_and_thaw(tmp_path: Path, monkeypatch, capsys) -> None:
     data_dir = tmp_path / "data"
     target_dir = tmp_path / "alvos"
     target_dir.mkdir()
@@ -35,11 +36,22 @@ def test_cli_baseline_then_freeze_export_and_thaw(tmp_path: Path, monkeypatch) -
     assert store.is_full_os_baseline_completed()[0] is False
 
     monkeypatch.setattr("suiteplay.cli.get_system_scan_roots", lambda: [target_dir])
-    assert main(["--data-dir", str(data_dir), "scan", "--full-system", "--no-freeze"]) == 0
+    progress_log = tmp_path / "progresso.jsonl"
+    assert main(["--data-dir", str(data_dir), "--progress-log", str(progress_log),
+                 "scan", "--full-system", "--no-freeze"]) == 0
+    baseline_output = capsys.readouterr().out
+    assert "Progresso:" in baseline_output and "100% (2/2)" in baseline_output
+    assert "[ALERTA]" in baseline_output
+    events = [json.loads(line) for line in progress_log.read_text(encoding="utf-8").splitlines()]
+    assert any(e["event"] == "summary" and e["examined"] == 2 and e["alerts"] == 1 for e in events)
+    assert [e["path"] for e in events if e["event"] == "found"] == [str(suspicious)]
+    assert str(clean) not in progress_log.read_text(encoding="utf-8")
     assert store.is_full_os_baseline_completed()[0] is True
 
     csv_path = tmp_path / "tabela.csv"
     assert main(["--data-dir", str(data_dir), "scan", str(suspicious), "--save-table", str(csv_path)]) == 0
+    frozen_output = capsys.readouterr().out
+    assert "[CONGELADO]" in frozen_output
     assert not suspicious.exists()
     entries = FreezerVault(data_dir=data_dir).load_entries(only_frozen=True)
     assert len(entries) == 1

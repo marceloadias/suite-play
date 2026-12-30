@@ -33,6 +33,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = [
+    "mcp>=2.3,<2.4; python_version < '3.11'",
+    "mcp>=2.3,<3; python_version >= '3.11'",
+]
 dev = [
     "pytest>=8.0.0",
     "pyinstaller>=6.0.0",

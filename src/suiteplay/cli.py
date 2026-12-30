@@ -636,6 +636,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command")
 
+    subparsers.add_parser("mcp", help="Inicia o servidor MCP local via stdio (auditoria sem congelamento).")
+
     ui_parser = subparsers.add_parser("ui", help="Abre a janela interativa multiplataforma (TUI).")
     ui_parser.add_argument("target", nargs="?", help="Pasta ou arquivo inicial opcional.")
 
@@ -800,6 +802,17 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "scan":
         return cmd_scan(args)
+
+    if args.command == "mcp":
+        try:
+            from suiteplay.mcp_server import create_mcp_server
+            create_mcp_server(data_dir=Path(args.data_dir) if args.data_dir else None).run(transport="stdio")
+        except ModuleNotFoundError as exc:
+            if exc.name == "mcp" or (exc.name and exc.name.startswith("mcp.")):
+                print("Instale a integração MCP com `pip install 'suite-play[mcp]'`.", file=sys.stderr)
+                return 2
+            raise
+        return 0
 
     if args.command == "rules":
         return cmd_rules(args)

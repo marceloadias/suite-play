@@ -426,10 +426,42 @@ class RuleStore:
             "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "rules": [r.to_dict() for r in rules],
         }
-        self.custom_rules_file.write_text(
+        temporary = self.custom_rules_file.with_suffix(".tmp")
+        temporary.write_text(
             json.dumps(payload, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+        os.replace(temporary, self.custom_rules_file)
+
+    def _load_custom_rules_for_update(self) -> List[RuleDefinition]:
+        if not self.custom_rules_file.exists():
+            return []
+        payload = json.loads(self.custom_rules_file.read_text(encoding="utf-8"))
+        raw_rules = payload.get("rules") if isinstance(payload, dict) else payload
+        if not isinstance(raw_rules, list) or not all(isinstance(item, dict) for item in raw_rules):
+            raise ValueError("Invalid custom_rules.json; existing data was not changed.")
+        rules = [RuleDefinition.from_dict(item, default_builtin=False) for item in raw_rules]
+        for rule in rules:
+            rule.is_builtin = False
+        return rules
+
+    def _prepare_custom_rule(self, rule: RuleDefinition, builtin_ids: Optional[set[str]] = None) -> Tuple[bool, str]:
+        rule.is_builtin = False
+        if rule.entry_type not in {"domain", "url"} or rule.category != Category.SUSPICIOUS_LINKS:
+            return False, "Somente links e domínios podem ser adicionados à lista de bloqueio."
+        if rule.id.upper().startswith("SP-"):
+            return False, "Códigos SP-* são reservados para regras nativas do Suite Play."
+        normalized = normalize_link_exception(rule.entry_type, rule.pattern)
+        if normalized is None:
+            return False, "Indicador inválido. Use um domínio ou URL HTTP(S) sem curingas."
+        rule.pattern = normalized
+        try:
+            compile_rule_pattern(rule)
+        except (re.error, ValueError) as exc:
+            return False, f"Padrão inválido na regra '{rule.id}': {exc}"
+        if rule.id in (builtin_ids if builtin_ids is not None else {r.id for r in get_builtin_rules()}):
+            return False, f"O código '{rule.id}' pertence a uma regra nativa do Suite Play."
+        return True, ""
 
     def get_all_rules(self, only_enabled: bool = False) -> List[RuleDefinition]:
         builtins = get_builtin_rules()
@@ -450,25 +482,13 @@ class RuleStore:
     def add_or_update_custom_rule(
         self, rule: RuleDefinition, overwrite: bool = False
     ) -> Tuple[bool, str]:
-        rule.is_builtin = False
-        if rule.entry_type not in {"domain", "url"} or rule.category != Category.SUSPICIOUS_LINKS:
-            return False, "Somente links e domínios podem ser adicionados à lista de bloqueio."
-        if rule.id.upper().startswith("SP-"):
-            return False, "Códigos SP-* são reservados para regras nativas do Suite Play."
-        normalized = normalize_link_exception(rule.entry_type, rule.pattern)
-        if normalized is None:
-            return False, "Indicador inválido. Use um domínio ou URL HTTP(S) sem curingas."
-        rule.pattern = normalized
+        valid, message = self._prepare_custom_rule(rule)
+        if not valid:
+            return False, message
         try:
-            compile_rule_pattern(rule)
-        except (re.error, ValueError) as exc:
-            return False, f"Padrão inválido na regra '{rule.id}': {exc}"
-
-        builtin_ids = {r.id for r in get_builtin_rules()}
-        if rule.id in builtin_ids:
-            return False, f"O código '{rule.id}' pertence a uma regra nativa do Suite Play."
-
-        custom_rules = self.load_custom_rules()
+            custom_rules = self._load_custom_rules_for_update()
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return False, f"Não foi possível ler custom_rules.json; dados preservados: {exc}"
         existing_idx = next((i for i, r in enumerate(custom_rules) if r.id == rule.id), None)
 
         if existing_idx is not None and not overwrite:
@@ -580,6 +600,7 @@ class RuleStore:
         source_file: Path,
         overwrite_existing: bool = False,
         default_source_label: Optional[str] = None,
+        progress_callback: Optional[Callable[[int, int, int, int, str, bool], None]] = None,
     ) -> Tuple[int, int, List[str]]:
         """Importa listas de links suspeitos ou regras declarativas a partir de:
         .CSV, .MD, .MARKDOWN, .TXT, .JSON, .YAML ou .YML."""
@@ -760,23 +781,56 @@ class RuleStore:
         except Exception as exc:
             return 0, 1, [f"Falha ao ler arquivo de importação '{source_file.name}': {exc}"]
 
+        try:
+            custom_rules = self._load_custom_rules_for_update()
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return 0, len(raw_items), [f"Não foi possível ler custom_rules.json; dados preservados: {exc}"]
+
+        existing_by_id = {rule.id: index for index, rule in enumerate(custom_rules)}
+        builtin_ids = {rule.id for rule in get_builtin_rules()}
         added = 0
         skipped = 0
-        for item in raw_items:
+        total = len(raw_items)
+        for done, item in enumerate(raw_items, start=1):
+            indicator = str(item.get("pattern", "")) if isinstance(item, dict) else ""
+            accepted = False
             try:
                 rule = RuleDefinition.from_dict(item, default_builtin=False)
                 if not rule.source or rule.source == "Usuário local":
                     rule.source = origin_fallback
-                ok, msg = self.add_or_update_custom_rule(rule, overwrite=overwrite_existing)
-                if ok:
+                valid, msg = self._prepare_custom_rule(rule, builtin_ids)
+                if valid:
+                    indicator = rule.pattern
+                existing_idx = existing_by_id.get(rule.id)
+                if valid and existing_idx is not None and not overwrite_existing:
+                    valid = False
+                    msg = f"Já existe uma regra personalizada com código '{rule.id}'. Confirme a substituição para editar."
+                if valid:
+                    if existing_idx is None:
+                        existing_by_id[rule.id] = len(custom_rules)
+                        custom_rules.append(rule)
+                        msg = f"Regra '{rule.id}' adicionada com sucesso."
+                    else:
+                        custom_rules[existing_idx] = rule
+                        msg = f"Regra '{rule.id}' atualizada com sucesso."
                     added += 1
                     messages.append(f"[OK] {rule.id} (Origem: {rule.source}): {msg}")
+                    accepted = True
                 else:
                     skipped += 1
                     messages.append(f"[IGNORADO] {rule.id}: {msg}")
             except Exception as exc:
                 skipped += 1
                 messages.append(f"[ERRO] Item inválido: {exc}")
+
+            if progress_callback is not None:
+                progress_callback(done, total, added, skipped, indicator, accepted)
+
+        if added:
+            try:
+                self.save_custom_rules(custom_rules)
+            except OSError as exc:
+                return 0, total, [f"Falha ao salvar lista; arquivo anterior preservado: {exc}"]
 
         return added, skipped, messages
 

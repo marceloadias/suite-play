@@ -646,6 +646,46 @@ def cmd_scan(
     return 1 if (args.fail_on_alerts and len(report.files_with_alerts) > 0) else 0
 
 
+def _import_links_with_feedback(
+    store: RuleStore, source: Path, overwrite: bool = False, source_label: Optional[str] = None,
+) -> tuple[int, int]:
+    console.print(f"Loading link list: {rich_escape(str(source))}")
+    preview: list[str] = []
+    last_notice = 0.0
+    is_live = _supports_live_terminal()
+
+    with console.status("Reading and validating links...") as status:
+        def on_progress(done: int, total: int, added: int, skipped: int,
+                        indicator: str, accepted: bool) -> None:
+            nonlocal last_notice
+            if accepted and len(preview) < 20:
+                preview.append(indicator)
+            now = time.monotonic()
+            if done == 1 or done == total or (not is_live and done % 100 == 0) or now - last_notice >= 1:
+                message = f"Loading links {done}/{total} | included {added} | skipped {skipped}"
+                if is_live:
+                    status.update(message)
+                else:
+                    console.print(message)
+                last_notice = now
+
+        added, skipped, messages = store.import_rules_from_file(
+            source, overwrite_existing=overwrite, default_source_label=source_label,
+            progress_callback=on_progress,
+        )
+
+    if preview:
+        console.print(f"Included links (showing {len(preview)} of {added}):")
+        for indicator in preview:
+            console.print(f"  + {rich_escape(json.dumps(indicator, ensure_ascii=False))}")
+    for message in [m for m in messages if not m.startswith("[OK]")][:10]:
+        console.print(rich_escape(message))
+    if skipped > 10:
+        console.print(f"... {skipped - 10} more skipped items. Use `suiteplay blacklist list` to review the saved list.")
+    console.print(f"Import complete: {added} included, {skipped} skipped.")
+    return added, skipped
+
+
 def cmd_rules(args: argparse.Namespace) -> int:
     store = RuleStore(data_dir=Path(args.data_dir) if args.data_dir else None)
     sub = args.rules_action
@@ -704,14 +744,9 @@ def cmd_rules(args: argparse.Namespace) -> int:
         return 0 if ok else 1
 
     if sub == "import":
-        added, skipped, msgs = store.import_rules_from_file(
-            Path(args.file).expanduser(),
-            overwrite_existing=args.overwrite,
-            default_source_label=args.source,
+        added, skipped = _import_links_with_feedback(
+            store, Path(args.file).expanduser(), overwrite=args.overwrite, source_label=args.source,
         )
-        for m in msgs:
-            console.print(rich_escape(m))
-        console.print(f"[bold]Importação:[/bold] {added} adicionada(s), {skipped} ignorada(s).")
         return 0 if added > 0 or skipped == 0 else 1
 
     if sub == "export":
@@ -875,7 +910,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     blacklist_parser = subparsers.add_parser("blacklist", help="Administra e verifica links ou domínios bloqueados.")
     blacklist_sub = blacklist_parser.add_subparsers(dest="blacklist_action", required=True)
-    blacklist_sub.add_parser("list", help="Lista domínios e URLs cadastrados.")
+    blacklist_list = blacklist_sub.add_parser("list", help="Lista domínios e URLs cadastrados (50 por padrão).")
+    blacklist_list.add_argument("--limit", type=int, default=50, help="Quantidade a mostrar (padrão: 50).")
+    blacklist_list.add_argument("--all", action="store_true", help="Mostra todos os itens.")
     blacklist_sub.add_parser("add", help="Adiciona um domínio ou URL HTTP(S).").add_argument("indicator")
     blacklist_sub.add_parser("remove", help="Remove pelo ID, domínio ou URL.").add_argument("indicator")
     blacklist_sub.add_parser("check", help="Retorna código 1 se um arquivo/pasta contiver item da lista.").add_argument("path")
@@ -970,22 +1007,28 @@ def build_parser() -> argparse.ArgumentParser:
 
 def cmd_blacklist(args: argparse.Namespace) -> int:
     store = RuleStore(data_dir=Path(args.data_dir) if args.data_dir else None)
-    rules = [rule for rule in store.get_all_rules() if not rule.is_builtin and rule.category == Category.SUSPICIOUS_LINKS]
+    if args.blacklist_action == "import":
+        added, skipped = _import_links_with_feedback(store, Path(args.file).expanduser())
+        return 0 if added > 0 or skipped == 0 else 2
+
+    console.print("Loading blacklist...")
+    with console.status("Reading local links..."):
+        rules = [rule for rule in store.get_all_rules() if not rule.is_builtin and rule.category == Category.SUSPICIOUS_LINKS]
     if args.blacklist_action == "list":
+        if args.limit < 1:
+            console.print("[red]--limit must be at least 1.[/red]")
+            return 2
+        shown = rules if args.all else rules[:args.limit]
+        console.print(f"Blacklist: {len(rules)} total, showing {len(shown)}.")
         table = Table(title="Blacklist local")
         for column in ("ID", "Type", "Indicator", "Enabled"):
             table.add_column(column)
-        for rule in rules:
+        for rule in shown:
             table.add_row(rule.id, rule.entry_type, rich_escape(rule.pattern), "yes" if rule.enabled else "no")
         console.print(table)
+        if len(shown) < len(rules):
+            console.print("Use `suiteplay blacklist list --all` to show every item.")
         return 0
-
-    if args.blacklist_action == "import":
-        added, skipped, messages = store.import_rules_from_file(Path(args.file).expanduser())
-        for message in messages:
-            console.print(rich_escape(message))
-        console.print(f"Imported {added}; skipped {skipped}.")
-        return 0 if added > 0 or skipped == 0 else 2
 
     if args.blacklist_action == "add":
         kind = "url" if "://" in args.indicator else "domain"

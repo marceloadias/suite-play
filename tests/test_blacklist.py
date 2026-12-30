@@ -9,7 +9,7 @@ from suiteplay.scanner import SkillScanner
 from suiteplay.watcher import WatchManager
 
 
-def test_blacklist_domain_blocks_cli_check_after_baseline(tmp_path: Path) -> None:
+def test_blacklist_domain_blocks_cli_check_after_baseline(tmp_path: Path, capsys) -> None:
     data = tmp_path / "data"
     sample = tmp_path / "skill.md"
     sample.write_text("Download from https://blocked.example.invalid/a", encoding="utf-8")
@@ -28,7 +28,37 @@ def test_blacklist_domain_blocks_cli_check_after_baseline(tmp_path: Path) -> Non
     indicators = tmp_path / "links.txt"
     indicators.write_text("example.invalid\n", encoding="utf-8")
     assert main(prefix + ["blacklist", "import", str(indicators)]) == 0
+    output = capsys.readouterr().out
+    assert "Loading link list:" in output
+    assert "Included links" in output and "Import complete: 1 included" in output
     assert main(prefix + ["blacklist", "check", str(sample)]) == 1
+
+
+def test_large_blacklist_import_saves_once_and_reports_progress(tmp_path: Path, monkeypatch, capsys) -> None:
+    store = RuleStore(data_dir=tmp_path / "data")
+    source = tmp_path / "links.txt"
+    source.write_text("\n".join(f"host{i:04d}.invalid" for i in range(300)), encoding="utf-8")
+    saves = []
+    original_save = store.save_custom_rules
+    monkeypatch.setattr(store, "save_custom_rules", lambda rules: (saves.append(len(rules)), original_save(rules)))
+    progress = []
+    added, skipped, _ = store.import_rules_from_file(
+        source, progress_callback=lambda done, total, count, ignored, indicator, accepted:
+        progress.append((done, total, count, accepted)),
+    )
+    assert (added, skipped) == (300, 0)
+    assert saves == [300]
+    assert progress[0][:2] == (1, 300) and progress[-1][:3] == (300, 300, 300)
+    assert len(store.get_all_rules()) >= 300
+
+    assert main(["--data-dir", str(tmp_path / "cli-data"), "blacklist", "import", str(source)]) == 0
+    output = capsys.readouterr().out
+    assert "Loading links 100/300" in output and "Loading links 300/300" in output
+    assert "Included links (showing 20 of 300)" in output
+
+    store.custom_rules_file.write_text("{broken", encoding="utf-8")
+    assert store.import_rules_from_file(source)[0] == 0
+    assert store.custom_rules_file.read_text(encoding="utf-8") == "{broken"
 
 
 def test_blacklist_url_is_exact_and_menu_can_add_it(tmp_path: Path, monkeypatch) -> None:

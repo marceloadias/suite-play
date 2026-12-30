@@ -150,6 +150,8 @@ suiteplay blacklist remove example.invalid
 
 O Suite Play salva os indicadores localmente e os inclui nas próximas varreduras. O monitor em execução recarrega a lista quando ela muda; para conferir um arquivo que não foi alterado, use `blacklist check`. Após o baseline, `blacklist check` retorna código **1** se encontrar um indicador, **0** se não encontrar e **2** em caso de erro ou bloqueio pelo baseline. Isso permite que um CLI de IA impeça a instalação de uma skill antes de usá-la. A lista negra gera alertas heurísticos nos arquivos analisados; não altera o DNS ou o tráfego de rede, e um link isolado não provoca congelamento automático.
 
+Ao importar uma lista, o terminal mostra que o arquivo está carregando, atualiza a contagem de itens processados e exibe uma prévia dos primeiros 20 links incluídos. A importação valida os itens em memória e salva a lista uma vez ao final. `suiteplay blacklist list` mostra 50 itens por padrão e informa o total; use `suiteplay blacklist list --all` para exibir todos.
+
 ### 2. Modo Linha de Comando (CLI com Carregador Animado)
 
 Para escanear pastas, repositórios de skills, documentos `.MD` ou o **sistema inteiro**:

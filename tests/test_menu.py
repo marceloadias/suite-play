@@ -66,6 +66,23 @@ def test_live_scanner_has_spinner_and_stable_log_height() -> None:
     assert len(empty_log.splitlines()) == len(one_item_log.splitlines())
 
 
+def test_mapping_bar_moves_without_a_misleading_percentage() -> None:
+    start = cli._mapping_progress_line(0)
+    moved = cli._mapping_progress_line(128)
+    assert start != moved
+    assert "|" in start and "|" in moved
+    assert "128 files found (total unknown)" in moved
+    assert "%" not in moved
+    output = StringIO()
+    render_console = Console(file=output, width=100, color_system=None)
+    render_console.print(cli._build_live_dashboard(
+        "Suite Play [Stage 1/2]", create_empty_group_stats(), deque(), 0,
+        deque(maxlen=5), "Mapping files", progress_line=moved,
+    ))
+    assert "File mapping" in output.getvalue()
+    assert "128 files found" in output.getvalue()
+
+
 def test_plain_output_when_terminal_disables_color(monkeypatch) -> None:
     fake_stdout = SimpleNamespace(isatty=lambda: True)
     monkeypatch.setattr(cli, "sys", SimpleNamespace(stdout=fake_stdout))

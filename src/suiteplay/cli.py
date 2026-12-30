@@ -182,6 +182,14 @@ def _overall_progress_line(done: int, total: int, width: int = 36) -> str:
     return f"Progress: {'|' * filled}{'.' * (width - filled)} {percent:3d}% ({done}/{total})"
 
 
+def _mapping_progress_line(found: int, width: int = 36) -> str:
+    """Show activity during inventory without claiming a percentage before total is known."""
+    pulse_width = min(6, width)
+    position = (found // 32) % width
+    bar = "".join("|" if (index - position) % width < pulse_width else "." for index in range(width))
+    return f"Mapping: |{bar}| {found:,} files found (total unknown)"
+
+
 def _result_status(result: FileScanResult) -> str:
     if result.is_frozen:
         return "FROZEN"
@@ -312,7 +320,7 @@ def _build_live_dashboard(
         renderables.append(
             Panel(
                 scan_body,
-                title="Line by line scanner",
+                title="File mapping" if "[Stage 1/2]" in stage_header else "Line by line scanner",
                 border_style="green",
                 padding=(0, 1),
             )
@@ -428,7 +436,7 @@ def cmd_scan(
     rolling_scanner_lines: Deque[str] = collections.deque(maxlen=5 if is_tty and console.height < 30 else 10)
     active_line_str = "Preparing stage 1..."
     stage_title = f"Suite Play v{__version__} — [Stage 1/2] Mapping files in {rich_escape(scope_desc)}"
-    progress_line = _overall_progress_line(0, 0)
+    progress_line = _mapping_progress_line(0)
     mapped_count = 0
     scanned_count = 0
 
@@ -478,7 +486,7 @@ def cmd_scan(
                 nonlocal live_stats, active_line_str, mapped_count, progress_line
                 live_stats = g_stats
                 mapped_count = count
-                progress_line = f"Mapping files: {count} found (total not yet known)"
+                progress_line = _mapping_progress_line(count)
                 _log_mapping(count)
                 active_line_str = f"[Stage 1/2] {count} files found ({Path(latest).name})"
                 _refresh_now(force=False)

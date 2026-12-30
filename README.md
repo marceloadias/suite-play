@@ -120,6 +120,8 @@ suiteplay exceptions remove EXC-ID
 
 Local imports accept CSV, JSON, Markdown, TXT, and YAML lists. The terminal displays loading progress and a preview of included links. The active watcher reloads the blocklist after changes. Exceptions apply only to the exact URL or domain and never disable built in prompt injection rules. A blocklist match is an indicator for review, not proof of malware. The blocklist does not change DNS or network traffic.
 
+User supplied campaign indicator snapshots and derived indexes are documented in [threat-intel/README.md](threat-intel/README.md). They are not loaded automatically.
+
 ## Continuous monitoring
 
 After the full system baseline, the watcher can audit files in Downloads, existing skill directories, and folders you add:

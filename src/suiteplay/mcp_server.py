@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import threading
 import uuid
+import json
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -18,6 +20,7 @@ from suiteplay.models import ScanConfig, ScanReport
 from suiteplay.paths import get_system_scan_roots
 from suiteplay.rule_store import RuleStore
 from suiteplay.scanner import SkillScanner
+from suiteplay.watcher import WatchManager
 
 
 @dataclass
@@ -39,6 +42,7 @@ class McpScanService:
     def __init__(self, data_dir: Optional[Path] = None) -> None:
         self.store = RuleStore(data_dir=data_dir)
         self.freezer = FreezerVault(data_dir=self.store.data_dir)
+        self.watcher = WatchManager(self.store)
         self._lock = threading.RLock()
         self._jobs: dict[str, _ScanJob] = {}
         self._active_id: Optional[str] = None
@@ -52,6 +56,31 @@ class McpScanService:
             "frozen_items_count": len(self.freezer.load_entries(only_frozen=True)),
             "scan_policy": "Somente auditoria: o MCP não congela nem restaura arquivos.",
         }
+
+    def watch_status(self) -> dict[str, Any]:
+        return {
+            "running": self.watcher.is_running(),
+            "watched_paths": [str(path) for path in self.watcher.paths()],
+            "events_file": str(self.watcher.events_file),
+        }
+
+    def watch_alerts(self, limit: int = 20) -> dict[str, Any]:
+        if not 1 <= limit <= 50:
+            return {"ok": False, "error": "Use limit between 1 and 50."}
+        items: deque[dict[str, Any]] = deque(maxlen=limit)
+        try:
+            with self.watcher.events_file.open(encoding="utf-8") as stream:
+                for line in stream:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(event, dict) and event.get("event") == "found":
+                        items.append({key: event.get(key) for key in
+                                      ("path", "status", "injection", "infection")})
+        except FileNotFoundError:
+            pass
+        return {"ok": True, "items": list(items)}
 
     def start_full_system_scan(self) -> dict[str, Any]:
         """Inicia uma varredura dos arquivos elegíveis nas raízes detectadas do SO."""
@@ -206,6 +235,16 @@ def create_mcp_server(data_dir: Optional[Path] = None):
     def suiteplay_status() -> dict[str, Any]:
         """Consulta o baseline do SO, a varredura ativa e a contagem da Geladeira."""
         return service.status()
+
+    @server.tool()
+    def suiteplay_watch_status() -> dict[str, Any]:
+        """Consulta o monitor local de novos arquivos, sem alterar configurações."""
+        return service.watch_status()
+
+    @server.tool()
+    def suiteplay_watch_alerts(limit: int = 20) -> dict[str, Any]:
+        """Lista os alertas recentes do monitor, sem conteúdo dos arquivos."""
+        return service.watch_alerts(limit)
 
     @server.tool()
     def suiteplay_start_full_system_scan() -> dict[str, Any]:

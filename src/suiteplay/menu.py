@@ -32,7 +32,7 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
         return input()
 
     def yes(prompt: str) -> bool:
-        return ask(prompt).strip().lower() in {"s", "sim"}
+        return ask(prompt).strip().lower() in {"y", "yes", "s", "sim"}
 
     def save_report(report: ScanReport) -> None:
         formats = {"1": "csv", "2": "json", "3": "md", "4": "txt"}
@@ -47,7 +47,7 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
         if destination.suffix.lower() != f".{suffix}":
             console.print(f"Use um caminho terminado em .{suffix}.")
             return
-        overwrite = destination.exists() and yes(f"O arquivo {destination} já existe. Sobrescrever? [s/N] ")
+        overwrite = destination.exists() and yes(f"O arquivo {destination} já existe. Sobrescrever? [y/N] ")
         ok, message = export_infected_summary_table(report, destination, overwrite=overwrite)
         console.print(rich_escape(message))
         if ok:
@@ -72,9 +72,9 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
                 console.print("Informe um caminho.")
                 return None
             targets = [target]
-        if not yes("Iniciar varredura? [s/N] "):
+        if not yes("Iniciar varredura? [y/N] "):
             return None
-        freeze = yes("Congelar automaticamente arquivos suspeitos? [s/N] ")
+        freeze = yes("Congelar automaticamente arquivos suspeitos? [y/N] ")
         argv = prefix + ["scan", *targets]
         if not freeze:
             argv.append("--no-freeze")
@@ -83,7 +83,7 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
         if not captured:
             return None
         report = captured[0]
-        if yes("Salvar a tabela consolidada agora? [s/N] "):
+        if yes("Salvar a tabela consolidada agora? [y/N] "):
             save_report(report)
         return report
 
@@ -111,11 +111,11 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
             if kind in {"1", "2"}:
                 value = ask("Domínio ou URL: ").strip()
                 reason = ask("Motivo da exceção: ").strip()
-                if value and yes("Adicionar esta exceção? [s/N] "):
+                if value and yes("Adicionar esta exceção? [y/N] "):
                     main(prefix + ["exceptions", "add", "domain" if kind == "1" else "url", value, "--reason", reason])
         elif choice == "6":
             exception_id = ask("ID da exceção: ").strip()
-            if exception_id and yes(f"Remover {exception_id}? [s/N] "):
+            if exception_id and yes(f"Remover {exception_id}? [y/N] "):
                 main(prefix + ["exceptions", "remove", exception_id])
 
     def freezer() -> None:
@@ -125,16 +125,30 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
             main(prefix + ["freezer", "list"])
         elif choice == "2":
             freeze_id = ask("ID do item: ").strip()
-            if freeze_id and yes(f"Restaurar {freeze_id} ao caminho original? [s/N] "):
+            if freeze_id and yes(f"Restaurar {freeze_id} ao caminho original? [y/N] "):
                 main(prefix + ["freezer", "thaw", freeze_id])
+
+    def watch() -> None:
+        console.print("1. Status\n2. Run watcher in this terminal (audit only)\n3. Stop watcher\n"
+                      "4. List directories\n5. Add directory\n6. Remove directory\n0. Back")
+        choice = ask("Choose: ").strip()
+        actions = {"1": "status", "2": "run", "3": "stop", "4": "list"}
+        if choice in actions:
+            main(prefix + ["watch", actions[choice]])
+        elif choice in {"5", "6"}:
+            path = ask("Directory path: ").strip().strip('"')
+            if path:
+                main(prefix + ["watch", "add" if choice == "5" else "remove", path])
 
     def help_text() -> None:
         console.print("/scan       Varrer o SO ou, após o baseline, um arquivo/pasta")
-        console.print("/regras     Administrar lista de bloqueio e exceções; visualizar regras nativas")
-        console.print("/geladeira  Listar ou restaurar itens congelados")
-        console.print("/relatorio  Salvar a tabela da última varredura")
-        console.print("/ajuda      Mostrar estes comandos")
-        console.print("/sair       Encerrar")
+        console.print("/rules      Administrar lista de bloqueio e exceções; visualizar regras nativas")
+        console.print("/freezer    Listar ou restaurar itens congelados")
+        console.print("/report     Salvar a tabela da última varredura")
+        console.print("/watch      Configurar monitoramento automático")
+        console.print("/help       Mostrar estes comandos")
+        console.print("/exit       Encerrar")
+        console.print("Aliases anteriores: /regras, /geladeira, /relatorio, /ajuda, /sair")
         console.print("Comandos diretos: suiteplay scan --full-system | suiteplay freezer list")
 
     console.print("Suite Play — menu de texto")
@@ -147,26 +161,28 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
     while True:
         try:
             command = ask("suiteplay> ").strip().lower()
-            if command in {"/sair", "sair", "exit", "quit"}:
+            if command in {"/exit", "/sair", "sair", "exit", "quit"}:
                 console.print("Até logo.")
                 return 0
-            if command in {"/ajuda", "ajuda", "help", "?"}:
+            if command in {"/help", "/ajuda", "ajuda", "help", "?"}:
                 help_text()
             elif command in {"/scan", "scan"}:
                 report = scan()
                 if report is not None:
                     last_report = report
-            elif command in {"/regras", "regras"}:
+            elif command in {"/rules", "/regras", "rules", "regras"}:
                 rules()
-            elif command in {"/geladeira", "geladeira"}:
+            elif command in {"/freezer", "/geladeira", "freezer", "geladeira"}:
                 freezer()
-            elif command in {"/relatorio", "relatorio"}:
+            elif command in {"/watch", "watch"}:
+                watch()
+            elif command in {"/report", "/relatorio", "report", "relatorio"}:
                 if last_report is None:
                     console.print("Nenhuma varredura concluída nesta sessão.")
                 else:
                     save_report(last_report)
             elif command:
-                console.print("Comando desconhecido. Digite /ajuda.")
+                console.print("Comando desconhecido. Digite /help.")
         except (EOFError, KeyboardInterrupt):
             console.print("\nAté logo.")
             return 0

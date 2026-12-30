@@ -8,7 +8,7 @@ Os créditos de autoria do código e da concepção do projeto pertencem a Marce
 O **Suite Play** ([suiteplay.app](https://suiteplay.app)) é um scanner heurístico e suíte de proteção **100% local, offline e open source** desenvolvido em Python 3 para analisar arquivos de *skills* de agentes de IA (`SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, etc.), prompts e documentos `.MD` / instruções (`.md`, `.txt`, `.yaml`, `.yml`, `.json`, `.py`, `.js`, `.ts`) em busca de **links suspeitos**, **exfiltração de credenciais**, **ofuscação invisível** e **padrões de prompt injection**.
 
 Funciona nativamente em **Windows, Linux e macOS**, oferecendo:
-1. **Menu principal de texto** — iniciado com `suiteplay`, usa comandos digitados como `/scan`, `/regras`, `/geladeira` e `/relatorio`, sem botões;
+1. **Menu principal de texto** — iniciado com `suiteplay`, usa comandos digitados como `/scan`, `/rules`, `/freezer`, `/watch` e `/report`, sem botões;
 2. **Comandos diretos de CLI** — `suiteplay scan`, `suiteplay freezer` e `suiteplay rules` para automação, com progresso e tabelas no terminal;
 3. **TUI opcional** — o painel Textual anterior permanece acessível somente por `suiteplay ui`.
 
@@ -86,6 +86,17 @@ python3 -m venv .venv
 
 O último comando abre o menu de texto; o servidor MCP usa `./.venv/bin/suiteplay mcp`. Para instalar sem MCP, troque `".[mcp]"` ou `'.[mcp]'` por `.`. Para instalar também as dependências de teste, use `".[mcp,dev]"` no PowerShell ou `'.[mcp,dev]'` no Bash.
 
+### Comando disponível em qualquer terminal
+
+Com `uv` instalado, execute na pasta do repositório para instalar o comando no diretório de ferramentas do usuário:
+
+```powershell
+uv tool install --editable '.[mcp]'
+uv tool update-shell
+```
+
+Abra um novo terminal e confira com `suiteplay --version`. O comando `suiteplay` passa a funcionar em PowerShell, CMD e terminais de agentes que herdam o PATH do usuário. Em Linux/macOS, os mesmos comandos `uv tool install --editable '.[mcp]'` e `uv tool update-shell` funcionam no shell configurado. A instalação editável usa os arquivos desta pasta; mantenha o repositório no local. Para instalar diretamente do GitHub, use `uv tool install 'suite-play[mcp] @ git+https://github.com/marceloadias/suite-play.git'`.
+
 ---
 
 ## 🖥️ Como Usar
@@ -98,7 +109,7 @@ Inicie o **Suite Play** em um terminal e digite o comando desejado:
 suiteplay
 ```
 
-Digite `/scan` para escolher entre varrer o SO e verificar um arquivo ou pasta; `/regras` para listar, importar ou adicionar regras; `/geladeira` para listar ou restaurar itens; `/relatorio` para salvar a tabela da última varredura em CSV, JSON, Markdown ou TXT; `/ajuda` para ver os comandos; `/sair` para fechar. O menu pede confirmação antes de iniciar uma varredura, e a opção de congelamento precisa ser escolhida explicitamente nele. A verificação individual continua bloqueada até o baseline completo do SO.
+Os comandos padrão do menu são `/scan`, `/rules`, `/freezer`, `/watch`, `/report`, `/help` e `/exit`. Os nomes anteriores em português continuam como aliases. O menu pede confirmação antes de iniciar uma varredura, e a opção de congelamento precisa ser escolhida explicitamente nele. A verificação individual continua bloqueada até o baseline completo do SO.
 
 O menu usa texto simples quando a saída é redirecionada ou o terminal não oferece cores. Para alimentar comandos por pipe, execute `suiteplay menu`; `suiteplay` sem argumentos mostra a ajuda se não houver entrada interativa. A TUI anterior continua disponível por `suiteplay ui` como opção secundária.
 
@@ -109,6 +120,20 @@ Para ver a barra fixa e as cores no PowerShell, execute o programa diretamente, 
 ```
 
 O log JSONL registra somente as contagens durante a varredura. Ao final, registra o total analisado e os caminhos com alerta, indicando `ALERTA` ou `CONGELADO`. Arquivos sem alerta não são listados no log. A barra percentual começa na etapa de análise, após terminar o mapeamento e conhecer o total de arquivos.
+
+### Monitor automático de downloads e skills
+
+Depois de concluir `suiteplay scan --full-system --no-freeze`, o monitor pode observar novas skills e arquivos de texto em `Downloads` e nas pastas de skills existentes do usuário. Adicione outras pastas de projetos conforme necessário:
+
+```powershell
+suiteplay watch list
+suiteplay watch add 'CAMINHO_DA_PASTA'
+suiteplay watch run
+suiteplay watch status
+suiteplay watch stop
+```
+
+`watch run` permanece ativo nesse terminal até `Ctrl+C` ou `suiteplay watch stop` em outro terminal. Depois de iniciado, analisa novos arquivos sem pedido individual. O monitor espera o arquivo parar de mudar antes de analisá-lo; arquivos já presentes ao iniciar pertencem ao baseline anterior. Por padrão, ele apenas audita. Use `suiteplay watch run --freeze` somente se quiser permitir a Geladeira automática para novos arquivos, com as proteções de pastas vitais do SO. O log local fica no diretório de dados do Suite Play como `watch-events.jsonl`: registra contagens e somente itens encontrados, sem listar arquivos limpos. A monitoração cobre os formatos de texto suportados pelo scanner e arquivos extraídos em pastas observadas; instaladores binários e arquivos ZIP fechados não são analisados como skills. O processo precisa ser iniciado novamente após reiniciar o computador. O Suite Play não cria inicialização automática do sistema operacional.
 
 ### 2. Modo Linha de Comando (CLI com Carregador Animado)
 
@@ -144,20 +169,20 @@ O baseline persiste em `settings.json` e libera varreduras individuais após uma
 
 ### Integração MCP local
 
-Com o extra `mcp` instalado pelos comandos acima, configure o cliente MCP para iniciar o processo por stdio. Exemplo de configuração JSON para um cliente que usa a chave `mcpServers` no Windows (ajuste o caminho para sua instalação):
+Com o extra `mcp` instalado como ferramenta no PATH, configure o cliente MCP para iniciar o processo por stdio. Exemplo genérico de configuração JSON para um cliente que usa a chave `mcpServers`:
 
 ```json
 {
   "mcpServers": {
     "suiteplay": {
-      "command": "C:\\CAMINHO\\PARA\\suite-play\\.venv\\Scripts\\python.exe",
-      "args": ["-m", "suiteplay", "mcp"]
+      "command": "suiteplay",
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-Em Linux/macOS, use como `command` o caminho absoluto para `.venv/bin/python` e mantenha os mesmos `args`. O comando `suiteplay mcp` aguarda mensagens do cliente na entrada padrão, sem abrir janela nem imprimir um menu. Se quiser escolher outro armazenamento local, coloque `"--data-dir", "CAMINHO"` nos argumentos **antes** de `"mcp"`, para que a CLI, TUI e o MCP compartilhem o mesmo baseline e a Geladeira.
+O comando `suiteplay mcp` aguarda mensagens do cliente na entrada padrão, sem abrir janela nem imprimir um menu. Se quiser escolher outro armazenamento local, coloque `"--data-dir", "CAMINHO"` nos argumentos **antes** de `"mcp"`, para que a CLI, TUI e o MCP compartilhem o mesmo baseline e a Geladeira. Cada cliente de IA exige sua própria configuração MCP; instalar o comando globalmente não altera automaticamente a configuração de outros aplicativos.
 
 Para conferir a instalação e executar os testes MCP no PowerShell:
 
@@ -168,7 +193,7 @@ $testRoot = Join-Path (Get-Location) ('.suiteplay-test-' + [guid]::NewGuid().ToS
 uv run --offline --extra mcp --extra dev python -m pytest -q tests\test_mcp_server.py -p no:cacheprovider --basetemp $testRoot
 ```
 
-O servidor expõe `suiteplay_status`, `suiteplay_start_full_system_scan`, `suiteplay_start_target_scan`, `suiteplay_scan_status`, `suiteplay_cancel_scan`, `suiteplay_scan_alerts` e `suiteplay_frozen_items`. As varreduras são assíncronas: o início retorna um `scan_id`, e o cliente consulta o progresso e os resultados com esse identificador. A verificação individual continua bloqueada até o baseline. **O MCP somente audita:** não oferece ferramenta para congelar ou restaurar arquivos, e suas varreduras não movem arquivos. Os resultados MCP incluem caminho, regra, categoria, severidade e linha, sem enviar trechos nem conteúdo dos arquivos.
+O servidor expõe `suiteplay_status`, `suiteplay_start_full_system_scan`, `suiteplay_start_target_scan`, `suiteplay_scan_status`, `suiteplay_cancel_scan`, `suiteplay_scan_alerts`, `suiteplay_frozen_items`, `suiteplay_watch_status` e `suiteplay_watch_alerts`. As varreduras são assíncronas: o início retorna um `scan_id`, e o cliente consulta o progresso e os resultados com esse identificador. A verificação individual continua bloqueada até o baseline. **O MCP somente audita:** não oferece ferramenta para congelar ou restaurar arquivos, e suas varreduras não movem arquivos. Os resultados MCP incluem caminho, regra, categoria, severidade e linha, sem enviar trechos nem conteúdo dos arquivos. O agente pode consultar os alertas recentes do monitor pelas ferramentas de leitura.
 
 Para um teste local visível, execute da raiz do projeto:
 
@@ -181,7 +206,7 @@ Esse comando inicia um cliente MCP de teste, verifica o servidor real por stdio 
 
 ### 3. Lista de bloqueio e exceções
 
-No menu de texto, use `/regras`. Os comandos diretos equivalentes são:
+No menu de texto, use `/rules`. Os comandos diretos equivalentes são:
 
 ```bash
 # Visualizar as regras nativas protegidas e os indicadores locais

@@ -54,6 +54,15 @@ def test_menu_keeps_terminal_prompt_inline(tmp_path: Path, monkeypatch) -> None:
     assert prompts == ["suiteplay> "]
 
 
+def test_menu_accepts_english_commands(tmp_path: Path, monkeypatch, capsys) -> None:
+    answers = iter(["/help", "/rules", "0", "/freezer", "0", "/watch", "1", "/report", "/exit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    assert main(["--data-dir", str(tmp_path / "dados"), "menu"]) == 0
+    output = capsys.readouterr().out
+    assert "/rules" in output and "/freezer" in output and "/watch" in output
+    assert "Watcher: stopped" in output
+
+
 @pytest.mark.parametrize(("format_choice", "suffix"), [("1", "csv"), ("2", "json"), ("3", "md")])
 def test_menu_baseline_scan_and_save_table(tmp_path: Path, monkeypatch, format_choice: str, suffix: str) -> None:
     data_dir = tmp_path / "dados"

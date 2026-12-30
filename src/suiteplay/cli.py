@@ -790,6 +790,16 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("menu", help="Abre o menu principal de texto (sem botões).")
     subparsers.add_parser("mcp", help="Inicia o servidor MCP local via stdio (auditoria sem congelamento).")
 
+    watch_parser = subparsers.add_parser("watch", help="Monitora automaticamente novos arquivos em downloads e pastas de skills.")
+    watch_sub = watch_parser.add_subparsers(dest="watch_action", required=True)
+    for action in ("list", "status", "stop"):
+        watch_sub.add_parser(action)
+    for action in ("add", "remove"):
+        watch_sub.add_parser(action).add_argument("path", help="Diretório a monitorar.")
+    watch_run = watch_sub.add_parser("run", help="Monitora continuamente neste terminal até Ctrl+C ou watch stop.")
+    watch_run.add_argument("--interval", type=float, default=5.0, help="Segundos entre verificações (padrão: 5).")
+    watch_run.add_argument("--freeze", action="store_true", help="Congela automaticamente somente quando a heurística recomendar.")
+
     ui_parser = subparsers.add_parser("ui", help="Abre a TUI opcional; o menu de texto é o modo principal.")
     ui_parser.add_argument("target", nargs="?", help="Pasta ou arquivo inicial opcional.")
 
@@ -949,6 +959,45 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def cmd_watch(args: argparse.Namespace) -> int:
+    from suiteplay.watcher import WatchManager
+
+    manager = WatchManager(RuleStore(data_dir=Path(args.data_dir) if args.data_dir else None))
+    action = args.watch_action
+    if action == "list":
+        paths = manager.paths()
+        console.print(f"Watching {len(paths)} director{'y' if len(paths) == 1 else 'ies'}:")
+        for path in paths:
+            console.print(rich_escape(str(path)))
+        return 0
+    if action == "status":
+        console.print(f"Watcher: {'running' if manager.is_running() else 'stopped'}")
+        console.print(f"Events: {rich_escape(str(manager.events_file))}")
+        return 0
+    if action == "add":
+        ok, message = manager.add_path(args.path)
+    elif action == "remove":
+        ok, message = manager.remove_path(args.path)
+    elif action == "stop":
+        ok, message = manager.stop()
+    else:
+        if not 0.2 <= args.interval <= 3600:
+            console.print("[red]Interval must be between 0.2 and 3600 seconds.[/red]")
+            return 2
+        def on_result(result: FileScanResult) -> None:
+            if result.has_findings:
+                color = "bold red"
+                console.print(f"[{color}]{_result_status(result)}: {rich_escape(result.file_path)}[/{color}]")
+        try:
+            console.print("Watching new or changed files. Press Ctrl+C to stop.")
+            return manager.run(args.interval, args.freeze, on_result)
+        except RuntimeError as exc:
+            console.print(f"[red]{rich_escape(str(exc))}[/red]")
+            return 2
+    console.print(rich_escape(message))
+    return 0 if ok else 2
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     _configure_windows_stdio()
     parser = build_parser()
@@ -974,6 +1023,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "scan":
         return cmd_scan(args)
+
+    if args.command == "watch":
+        return cmd_watch(args)
 
     if args.command == "mcp":
         try:

@@ -1,7 +1,9 @@
 # 🛡️ Suite Play (`suiteplay.app`)
 
 > **Suíte de proteção para skills, IAs e `.MD`**
-> **Projeto independente brasileiro, criado por Marcelo Augusto Dias.**
+> **Projeto independente brasileiro, criado por Marcelo A Dias (Marcelo Augusto Dias) — suiteplay.app.**
+
+Os créditos de autoria do código e da concepção do projeto pertencem a Marcelo A Dias. A licença MIT permite uso, modificação e distribuição com preservação do aviso de copyright e da licença.
 
 O **Suite Play** ([suiteplay.app](https://suiteplay.app)) é um scanner heurístico e suíte de proteção **100% local, offline e open source** desenvolvido em Python 3 para analisar arquivos de *skills* de agentes de IA (`SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, etc.), prompts e documentos `.MD` / instruções (`.md`, `.txt`, `.yaml`, `.yml`, `.json`, `.py`, `.js`, `.ts`) em busca de **links suspeitos**, **exfiltração de credenciais**, **ofuscação invisível** e **padrões de prompt injection**.
 
@@ -31,7 +33,9 @@ O **Suite Play** analisa padrões estáticos explicáveis **sem usar Inteligênc
   4. **Download, Execução e Transmissão** (`SP-CMD-*`): `curl | bash`, `iwr | iex`, PowerShell `-EncodedCommand` / `-WindowStyle Hidden`, `exec(b64decode(...))`, envio externo via `curl -d @arquivo` e pacotes de índices alternativos.
   5. **Conteúdo Escondido ou Ofuscado** (`SP-OBF-*`): caracteres Unicode invisíveis/Zero-Width/Bidi/Unicode Tags em arquivos `.MD`, blocos longos em Base64 e comentários HTML/CSS ocultos com instruções para IAs.
   6. **Referências Sensíveis** (`SP-REF-*`): acessos a `~/.ssh`, `~/.aws`, `~/.gnupg`, bancos de dados de navegadores/Keychain e persistência (`crontab`, `schtasks`, `LaunchAgents`, `.git/hooks`).
-- **Fontes de Detecção e Regras Personalizadas:** Adicione, edite, ative/desative, importe e exporte listas de domínios, URLs ou expressões regulares em **JSON** ou **CSV**, armazenadas no diretório de dados padrão do seu sistema operacional sem sobrescrever nada sem confirmação.
+- **Varredura de Pastas, Arquivos ou Sistema Inteiro (Background):** Além de escolher pastas e arquivos específicos, permite escanear **todos os discos locais do sistema operacional** em segundo plano (background/streaming), avisando claramente que a análise completa leva mais tempo e permitindo continuar navegando na interface ou cancelar a qualquer momento.
+- **Carregamento Universal de Links Suspeitos (`.CSV`, `.MD`, `.TXT`, `.JSON`, `.YAML`):** Acrescente facilmente listas de links ou domínios importantes — ou já identificados como vírus/phishing — a partir de arquivos de texto simples (`.txt`), anotações Markdown (`.md`, listas ou tabelas), planilhas (`.csv`) ou `.json` (suporta inclusive links *defanged* como `hxxps://dominio[.]com`).
+- **Fontes de Detecção e Regras Personalizadas:** Adicione, edite, ative/desative, importe e exporte regras localmente no diretório de dados padrão do seu sistema operacional sem sobrescrever nada sem confirmação.
 - **Relatórios Locais Limpos:** Exporte resultados em **JSON** e **CSV** sem incluir o conteúdo integral dos arquivos analisados.
 
 ---
@@ -75,15 +79,19 @@ suiteplay ui ./examples/skills_demonstracao
 ```
 
 - Clique em **📁 Escolher Pasta** ou **📄 Escolher Arquivo** (ou arraste e solte o caminho dentro do campo superior).
-- Clique em **▶ Iniciar varredura (F5)** e acompanhe a barra de progresso (use **⏹ Cancelar / Esc** a qualquer momento).
+- Clique em **▶ Iniciar varredura (F5)** para pastas/arquivos selecionados, ou em **🖥️ Sistema Inteiro em Background (F6)** para examinar todos os discos locais em segundo plano enquanto continua navegando pelas abas do aplicativo (use **⏹ Cancelar / Esc** a qualquer momento).
 - Alterne entre as abas **⚠️ Com alertas** e **✅ Sem alertas**, filtre por severidade, categoria ou nome e clique em uma linha para ver o trecho, motivo e orientação de revisão.
 
 ### 2. Modo Linha de Comando (CLI com Carregador Animado)
 
-Para escanear pastas, repositórios de skills ou documentos `.MD` direto no terminal com barra e spinner em tempo real:
+Para escanear pastas, repositórios de skills, documentos `.MD` ou o **sistema inteiro**:
 
 ```bash
-suiteplay scan ./examples/skills_demonstracao
+# Na primeira execução, concluir a varredura dos arquivos elegíveis acessíveis do SO
+suiteplay scan --full-system --no-freeze
+
+# Depois do baseline, varrer uma pasta ou arquivo específico
+suiteplay scan ./examples/skills_demonstracao --save-table tabela.csv
 ```
 
 Opções úteis da CLI:
@@ -97,7 +105,14 @@ suiteplay scan ./minhas_skills --severity high --fail-on-alerts
 
 # Alterar limites e não varrer subpastas
 suiteplay scan ./minhas_skills --no-recursive --max-size-mb 5 --max-depth 8
+
+# Auditar sem mover arquivos; listar e restaurar itens da Geladeira
+suiteplay scan ./minhas_skills --no-freeze
+suiteplay freezer list
+suiteplay freezer thaw FRZ-ID
 ```
+
+O baseline persiste em `settings.json` e libera F5/varreduras individuais após uma execução completa sem cancelamento. O scanner só avalia tipos de arquivo suportados e acessíveis; **não garante que o SO esteja livre de malware**. A Geladeira automática da CLI e TUI copia cada arquivo suspeito para o armazenamento local, verifica SHA-256, registra o índice e só então remove o original. Use `--no-freeze` para auditoria. Arquivos em diretórios protegidos do SO ou do Suite Play permanecem no lugar com status **ALERTA**. A TUI e a CLI mostram a tabela consolidada; a TUI salva CSV, JSON, MD e TXT, e a CLI aceita `--save-table arquivo.csv`.
 
 ### 3. Gerenciando Regras e Listas Personalizadas
 
@@ -111,13 +126,16 @@ suiteplay rules list
 suiteplay rules add --id USR-DOM-10 --type domain --pattern dominio-suspeito.exemplo \
   --severity high --name "Domínio bloqueado internamente" --source "SecOps Local"
 
-# Importar lista em CSV ou JSON (preservando a origem dos dados)
+# Carregar listas de links/domínios encontrados como vírus em TXT, MD, CSV ou JSON
+suiteplay rules import ./examples/lista_links_suspeitos.txt --source "Minha Lista TXT de Vírus"
+suiteplay rules import ./examples/lista_ameacas_comunidade.md --source "Boletim Markdown"
 suiteplay rules import ./examples/lista_dominios_exemplo.csv
 suiteplay rules import ./examples/regras_personalizadas_exemplo.json
 
-# Exportar suas regras personalizadas
+# Exportar suas regras e links personalizados em JSON, CSV, TXT ou MD
 suiteplay rules export minhas_regras.json --format json
-suiteplay rules export minhas_regras.csv --format csv
+suiteplay rules export meus_links.txt --format txt
+suiteplay rules export meus_links.md --format md
 ```
 
 ### 4. Interface Documentada para Plugins Python (Opcional e Desativada por Padrão)

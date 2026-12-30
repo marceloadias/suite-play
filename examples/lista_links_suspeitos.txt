@@ -1,0 +1,7 @@
+# Lista de links e domínios suspeitos em formato TXT simples — Suite Play (suiteplay.app)
+# Adicione 1 domínio ou URL por linha. Você pode incluir observações após ' # '.
+# Também aceita links "defanged" copiados de relatórios de antivírus (hxxps:// e [.]).
+
+dominio-phishing-exemplo.invalid # Encontrado em campanha de skill falsa
+https://cdn-falso-update.invalid/dropper/setup
+hxxps://coletor-malicioso[.]invalid/api/collect # Exemplo de link defanged convertido automaticamente

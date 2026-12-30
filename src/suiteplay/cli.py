@@ -1,37 +1,29 @@
-"""Interface de Linha de Comando (CLI) do Suite Play com carregador animado multiplataforma (Rich)
-e ponto de entrada para a interface interativa (TUI).
+"""Interface de Linha de Comando (CLI) do Suite Play (suiteplay.app).
 
-Exemplos:
-  suiteplay                         # Abre a interface interativa TUI
-  suiteplay scan ./examples         # Executa varredura no terminal com carregador animado
-  suiteplay scan ./examples --json relatorio.json --csv relatorio.csv
-  suiteplay rules list
-  suiteplay rules import ./examples/lista_dominios_exemplo.csv
-  suiteplay about
+Execução dividida em etapas com Tabela Fixa + Scanner Abaixo + Tecla ESC:
+1. Varre o SO (ou pasta informada) mapeando os arquivos elegíveis (.md, .txt, .yaml, .yml,
+   .json, .py, .js, .ts, SKILL.md, AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules...).
+2. Exibe a Tabela Fixa no topo com as contagens por tipo e os resultados encontrados em tempo real.
+3. Corre o scanner logo abaixo, linha por linha (`nome ... |||||| 100% (0 injection 0 infection)`).
+4. Permite parar a qualquer momento com a tecla ESC (ou Ctrl+C).
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import signal
 import sys
 import threading
 import time
 import webbrowser
 from pathlib import Path
-from typing import List, Optional
+from typing import Deque, Dict, List, Optional
 
-from rich.console import Console
+from rich.console import Console, Group
+from rich.live import Live
+from rich.markup import escape as rich_escape
 from rich.panel import Panel
-from rich.progress import (
-    BarColumn,
-    MofNCompleteColumn,
-    Progress,
-    SpinnerColumn,
-    TaskProgressColumn,
-    TextColumn,
-    TimeElapsedColumn,
-)
 from rich.table import Table
 from rich.text import Text
 
@@ -46,13 +38,24 @@ from suiteplay import (
     __website__,
 )
 from suiteplay.i18n import t
-from suiteplay.models import Category, RuleDefinition, ScanConfig, Severity
-from suiteplay.paths import build_paypal_donation_url
-from suiteplay.reporter import export_report_csv, export_report_json
+from suiteplay.models import (
+    Category,
+    FILE_GROUP_ORDER,
+    FileScanResult,
+    Finding,
+    GroupStats,
+    RuleDefinition,
+    ScanConfig,
+    Severity,
+    create_empty_group_stats,
+)
+from suiteplay.paths import build_paypal_donation_url, get_system_scan_roots
+from suiteplay.reporter import export_infected_summary_table, export_report_csv, export_report_json
+from suiteplay.freezer import FreezerVault
 from suiteplay.rule_store import PLUGIN_CONSENT_TOKEN, RuleStore
-from suiteplay.scanner import SkillScanner
+from suiteplay.scanner import SkillScanner, format_audit_progress_line
 
-console = Console()
+console = Console(highlight=False, soft_wrap=True)
 
 SEVERITY_COLORS = {
     Severity.HIGH: "bold red",
@@ -62,55 +65,207 @@ SEVERITY_COLORS = {
 }
 
 
-def print_banner() -> None:
-    title = Text(f"🛡️  {__app_name__} v{__version__}  ({__domain__})", style="bold green")
-    subtitle = Text(
-        f"{t('app.subtitle')}\n{__author_credit__}",
-        style="white",
+def _start_esc_key_watcher(cancel_event: threading.Event, stop_watcher: threading.Event) -> Optional[threading.Thread]:
+    """Monitora a tecla ESC (\x1b) de forma não bloqueante e multiplataforma (stdlib pura, sem ctypes)."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return None
+
+    def _watch_windows() -> None:
+        try:
+            import msvcrt
+        except ImportError:
+            return
+        while not stop_watcher.is_set() and not cancel_event.is_set():
+            if msvcrt.kbhit():
+                ch = msvcrt.getch()
+                if ch == b"\x1b":
+                    cancel_event.set()
+                    return
+            time.sleep(0.04)
+
+    def _watch_posix() -> None:
+        try:
+            import select
+            import termios
+            import tty
+        except ImportError:
+            return
+        fd = sys.stdin.fileno()
+        try:
+            old_settings = termios.tcgetattr(fd)
+        except Exception:
+            return
+        try:
+            tty.setcbreak(fd)
+            while not stop_watcher.is_set() and not cancel_event.is_set():
+                rlist, _, _ = select.select([sys.stdin], [], [], 0.05)
+                if rlist:
+                    ch = sys.stdin.read(1)
+                    if ch == "\x1b":
+                        cancel_event.set()
+                        return
+        except Exception:
+            return
+        finally:
+            try:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+            except Exception:
+                pass
+
+    target_fn = _watch_windows if sys.platform == "win32" else _watch_posix
+    th = threading.Thread(target=target_fn, name="suiteplay-esc-watcher", daemon=True)
+    th.start()
+    return th
+
+
+def _build_live_dashboard(
+    stage_header: str,
+    stats: Dict[str, GroupStats],
+    live_findings: Deque[Finding],
+    total_findings_count: int,
+    rolling_lines: Deque[str],
+    active_line: str,
+    include_scanner_box: bool = True,
+) -> Group:
+    """Constrói o layout único em memória constante:
+    Topo Fixo (Tabela de Quantidades por Tipo + Tabela de Resultados Encontrados)
+    + Parte Inferior (Scanner correndo linha por linha).
+    """
+    inv_table = Table(
+        title=stage_header,
+        header_style="bold cyan",
+        border_style="bright_black",
+        expand=True,
+        pad_edge=False,
     )
-    body = Text.assemble(title, "\n", subtitle)
-    console.print(Panel(body, border_style="green", expand=False))
-    console.print(
-        Panel(
-            f"[yellow]{t('app.disclaimer')}[/yellow]",
-            border_style="yellow",
-            title="Aviso Importante",
+    inv_table.add_column("Tipo de Arquivo no SO", ratio=4)
+    inv_table.add_column("Encontrados", justify="right", width=11)
+    inv_table.add_column("Analisados", justify="right", width=10)
+    inv_table.add_column("Limpos", justify="right", style="green", width=8)
+    inv_table.add_column("Com Alertas", justify="right", style="bold red", width=11)
+    inv_table.add_column("Inj / Inf", justify="right", style="yellow", width=11)
+
+    short_names = {
+        "skills_ai": "Skills & IA (SKILL.md, AGENTS.md, .cursorrules...)",
+        ".md": "Documentos Markdown (.md)",
+        ".txt": "Textos (.txt)",
+        ".yaml/.yml": "Configs (.yaml / .yml)",
+        ".json": "JSON (.json)",
+        ".py": "Python (.py)",
+        ".js/.ts": "JS / TS (.js / .ts)",
+        "outros": "Outros (.sh, .ps1, .xml...)",
+    }
+
+    tf = ts = tc = ta = tinj = tinf = 0
+    for key, _ in FILE_GROUP_ORDER:
+        st = stats[key]
+        tf += st.found
+        ts += st.scanned
+        tc += st.clean
+        ta += st.alerted
+        tinj += st.injections
+        tinf += st.infections
+        if st.found > 0 or key in {"skills_ai", ".md", ".py", ".js/.ts", ".json", ".yaml/.yml", ".txt"}:
+            inv_table.add_row(
+                short_names.get(key, key),
+                str(st.found),
+                str(st.scanned),
+                str(st.clean),
+                str(st.alerted),
+                f"{st.injections} / {st.infections}",
+            )
+
+    inv_table.add_section()
+    inv_table.add_row(
+        "[bold]TOTAL[/bold]",
+        f"[bold]{tf}[/bold]",
+        f"[bold]{ts}[/bold]",
+        f"[bold green]{tc}[/bold green]",
+        f"[bold red]{ta}[/bold red]",
+        f"[bold yellow]{tinj} / {tinf}[/bold yellow]",
+    )
+
+    renderables: List[object] = [inv_table]
+
+    # Tabela Fixa de Resultados (aparece e cresce no topo à medida que algo é encontrado!)
+    if live_findings:
+        res_table = Table(
+            title=f"⚠ Resultados Encontrados até Agora ({total_findings_count} indício(s) — exibindo últimos {len(live_findings)})",
+            header_style="bold red",
+            border_style="red",
+            expand=True,
+            pad_edge=False,
         )
-    )
+        res_table.add_column("Arquivo", style="bold", ratio=2)
+        res_table.add_column("Linha", justify="right", width=6)
+        res_table.add_column("Tipo", width=10)
+        res_table.add_column("Severidade", width=11)
+        res_table.add_column("Regra", width=11)
+        res_table.add_column("Trecho", ratio=4)
+
+        for fn in live_findings:
+            sev_style = SEVERITY_COLORS.get(fn.severity, "white")
+            kind = "INJECTION" if fn.category == Category.PROMPT_INJECTION else "INFECTION"
+            res_table.add_row(
+                rich_escape(Path(fn.file_path).name),
+                str(fn.line_number or "-"),
+                kind,
+                f"[{sev_style}]{t('severity.' + fn.severity.value)}[/{sev_style}]",
+                rich_escape(fn.rule_id),
+                rich_escape(fn.snippet[:64]),
+            )
+        renderables.append(res_table)
+
+    if include_scanner_box:
+        log_lines = list(rolling_lines)
+        if active_line:
+            log_lines.append(f"[bold cyan]{rich_escape(active_line)}[/bold cyan]")
+        scanner_body = "\n".join(log_lines) if log_lines else "[dim]Iniciando scanner...[/dim]"
+        renderables.append(
+            Panel(
+                Text.from_markup(scanner_body),
+                title="Scanner Linha por Linha (ESC para parar)",
+                border_style="green",
+                padding=(0, 1),
+            )
+        )
+    return Group(*renderables)
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    print_banner()
-
     store = RuleStore(data_dir=Path(args.data_dir) if args.data_dir else None)
 
     enable_plugins = bool(args.enable_plugins)
     consent_token = ""
     if enable_plugins:
-        console.print(
-            Panel(
-                "[bold red]AVISO DE SEGURANÇA SOBRE PLUGINS PYTHON:[/bold red]\n"
-                "Executar plugins Python locais executa código real da sua pasta de plugins durante a varredura.\n"
-                f"Para prosseguir, é obrigatório passar `--plugin-consent {PLUGIN_CONSENT_TOKEN}`.",
-                border_style="red",
-            )
-        )
         if args.plugin_consent != PLUGIN_CONSENT_TOKEN:
-            console.print("[bold red]Execução abortada:[/bold red] Token explícito de consentimento de plugin ausente.")
+            console.print(
+                f"[bold red]Bloqueado:[/bold red] Plugins exigem `--plugin-consent {PLUGIN_CONSENT_TOKEN}`."
+            )
             return 2
         consent_token = args.plugin_consent
 
+    # Se nenhum alvo for passado na CLI, inicia automaticamente varrendo o SO do usuário!
+    full_system = bool(args.full_system) or not bool(args.targets)
+    if not full_system and not store.is_full_os_baseline_completed()[0]:
+        console.print("[yellow]🔒 Regra de Segurança Suite Play: conclua primeiro `suiteplay scan --full-system` para liberar arquivos e pastas individuais.[/yellow]")
+        return 2
+    max_bytes = int(args.max_size_mb * 1024 * 1024) if args.max_size_mb and args.max_size_mb > 0 else 0
+
     config = ScanConfig(
-        include_subfolders=not args.no_recursive,
+        include_subfolders=True if full_system else (not args.no_recursive),
         ignore_default_dirs=not args.no_ignore_dirs,
-        max_file_size_bytes=max(1024, int(args.max_size_mb * 1024 * 1024)),
-        max_depth=max(0, args.max_depth),
+        max_file_size_bytes=max_bytes,
+        max_depth=max(40, args.max_depth) if full_system else max(0, args.max_depth),
+        full_system_mode=full_system,
+        auto_freeze_suspicious=not args.no_freeze,
         enable_python_plugins=enable_plugins,
         plugin_confirmation_token=consent_token,
     )
 
     scanner = SkillScanner(rule_store=store, config=config)
     cancel_event = threading.Event()
+    stop_esc_watcher = threading.Event()
 
     original_sigint = signal.getsignal(signal.SIGINT)
 
@@ -119,110 +274,190 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
     signal.signal(signal.SIGINT, _handle_sigint)
 
-    targets = [Path(p).expanduser() for p in args.targets]
-    missing = [str(p) for p in targets if not p.exists()]
-    for m in missing:
-        console.print(f"[yellow]Aviso:[/yellow] Caminho não encontrado e ignorado: {m}")
+    if full_system:
+        valid_targets = get_system_scan_roots()
+        scope_desc = "SO do Usuário (" + ", ".join(str(r) for r in valid_targets) + ") [background — demora mais]"
+    else:
+        targets = [Path(p).expanduser() for p in (args.targets or [])]
+        for m in [str(p) for p in targets if not p.exists()]:
+            console.print(f"[yellow]! Ignorado (não encontrado):[/yellow] {rich_escape(m)}")
+        valid_targets = [p for p in targets if p.exists()]
+        if not valid_targets:
+            console.print("[bold red]Erro:[/bold red] Nenhum caminho válido encontrado.")
+            signal.signal(signal.SIGINT, original_sigint)
+            return 2
+        scope_desc = " ".join(str(p) for p in valid_targets)
 
-    valid_targets = [p for p in targets if p.exists()]
-    if not valid_targets:
-        console.print("[bold red]Erro:[/bold red] Nenhum arquivo ou pasta válida informada para varredura.")
-        signal.signal(signal.SIGINT, original_sigint)
-        return 2
-
-    # Carregador animado estilo scanner multiplataforma (Windows, Linux e macOS)
-    with Progress(
-        SpinnerColumn(spinner_name="dots", style="bold green"),
-        TextColumn("[bold cyan]{task.description}[/bold cyan]"),
-        BarColumn(bar_width=36, complete_style="green", finished_style="bold green"),
-        TaskProgressColumn(),
-        MofNCompleteColumn(),
-        TimeElapsedColumn(),
-        TextColumn("[dim]{task.fields[current_file]}[/dim]"),
-        console=console,
-        transient=False,
-    ) as progress:
-        discovered = scanner.discover_files(valid_targets, cancel_event=cancel_event)
-        total_files = len(discovered)
-        scan_task = progress.add_task(
-            "Suite Play escaneando...",
-            total=max(total_files, 1),
-            current_file="Preparando...",
-        )
-
-        delay_sec = max(0.0, args.loader_delay_ms / 1000.0)
-
-        def _on_progress(idx: int, total: int, fpath: str) -> None:
-            short = Path(fpath).name
-            progress.update(
-                scan_task,
-                completed=idx,
-                total=max(total, 1),
-                current_file=f"→ {short}",
-            )
-            if delay_sec > 0:
-                time.sleep(delay_sec)
-
-        report = scanner.scan_targets(
-            targets=valid_targets,
-            progress_callback=_on_progress,
-            cancel_event=cancel_event,
-        )
-        if total_files == 0:
-            progress.update(scan_task, completed=1, current_file="Nenhum arquivo elegível encontrado.")
-        elif not report.cancelled:
-            progress.update(scan_task, completed=total_files, current_file="Concluído ✓")
-        else:
-            progress.update(scan_task, current_file="Cancelado pelo usuário (Ctrl+C)")
-
-    signal.signal(signal.SIGINT, original_sigint)
-
-    if report.cancelled:
-        console.print(f"\n[bold yellow]⚠ {t('scan.cancelled')}[/bold yellow] Exibindo resultados parciais:")
-
+    is_tty = sys.stdout.isatty()
     sev_filter = args.severity.lower() if args.severity else "all"
     cat_filter = args.category.lower() if args.category else "all"
     name_filter = args.filter_name.lower() if args.filter_name else ""
 
-    summary_table = Table(title="Resumo da Varredura — Suite Play", show_header=True, header_style="bold magenta")
-    summary_table.add_column("Métrica", style="bold")
-    summary_table.add_column("Quantidade", justify="right")
-    summary_table.add_row("Total de arquivos examinados", str(len(report.examined_files)))
-    summary_table.add_row("Arquivos SEM alertas", f"[green]{len(report.files_without_alerts)}[/green]")
-    summary_table.add_row("Arquivos COM alertas", f"[red]{len(report.files_with_alerts)}[/red]")
-    summary_table.add_row("Arquivos ignorados (binários / limite de tamanho)", str(len(report.skipped_files)))
+    live_stats = create_empty_group_stats()
+    live_findings_deque: Deque[Finding] = collections.deque(maxlen=8)
+    total_live_findings = 0
+    rolling_scanner_lines: Deque[str] = collections.deque(maxlen=10)
+    active_line_str = "→ preparando Etapa 1..."
+    stage_title = f"Suite Play v{__version__} — [Etapa 1/2] Mapeando arquivos em {rich_escape(scope_desc)}"
 
-    sev_counts = report.counts_by_severity()
-    summary_table.add_row(
-        "Violações por severidade",
-        f"Alta: [bold red]{sev_counts['high']}[/bold red] | "
-        f"Média: [bold yellow]{sev_counts['medium']}[/bold yellow] | "
-        f"Baixa: [cyan]{sev_counts['low']}[/cyan] | "
-        f"Informativa: {sev_counts['info']}",
+    esc_watcher = _start_esc_key_watcher(cancel_event, stop_esc_watcher)
+
+    if is_tty:
+        last_refresh = 0.0
+        with Live(
+            _build_live_dashboard(
+                stage_title,
+                live_stats,
+                live_findings_deque,
+                total_live_findings,
+                rolling_scanner_lines,
+                active_line_str,
+            ),
+            console=console,
+            refresh_per_second=12,
+            transient=False,
+        ) as live:
+
+            def _refresh_now(force: bool = False) -> None:
+                nonlocal last_refresh
+                now = time.monotonic()
+                if not force and (now - last_refresh) < 0.06:
+                    return
+                last_refresh = now
+                live.update(
+                    _build_live_dashboard(
+                        stage_title,
+                        live_stats,
+                        live_findings_deque,
+                        total_live_findings,
+                        rolling_scanner_lines,
+                        active_line_str,
+                    )
+                )
+
+            def _on_disc(count: int, g_stats: Dict[str, GroupStats], latest: str) -> None:
+                nonlocal live_stats, active_line_str
+                live_stats = g_stats
+                active_line_str = f"→ [Etapa 1/2] {count} arquivos encontrados no SO ({Path(latest).name}) — ESC p/ parar"
+                _refresh_now(force=False)
+
+            def _on_fprog(fpath: str, pct: int, inj: int, inf: int) -> None:
+                nonlocal stage_title, active_line_str
+                stage_title = f"Suite Play v{__version__} — [Etapa 2/2] Analisando {rich_escape(scope_desc)} (ESC p/ parar)"
+                if pct < 100:
+                    active_line_str = "→ " + format_audit_progress_line(Path(fpath).name, pct, inj, inf)
+                    _refresh_now(force=False)
+
+            def _on_ffin(res: FileScanResult) -> None:
+                nonlocal total_live_findings, active_line_str
+                if res.skipped or res.error:
+                    return
+                if name_filter and name_filter not in res.file_path.lower():
+                    return
+                inj = res.injection_count
+                inf = res.infection_count
+                line_done = format_audit_progress_line(Path(res.file_path).name, 100, inj, inf)
+                color = "bold red" if (inj + inf) > 0 else "bright_green"
+                rolling_scanner_lines.append(f"[{color}]→ {rich_escape(line_done)}[/{color}]")
+
+                for fn in res.findings:
+                    if (sev_filter == "all" or fn.severity.value == sev_filter) and (
+                        cat_filter == "all" or fn.category.value == cat_filter
+                    ):
+                        total_live_findings += 1
+                        live_findings_deque.append(fn)
+
+                active_line_str = ""
+                _refresh_now(force=True)
+
+            report = scanner.scan_targets(
+                targets=valid_targets,
+                cancel_event=cancel_event,
+                live_result_callback=_on_ffin,
+                file_progress_callback=_on_fprog,
+                discovery_callback=_on_disc,
+            )
+            live_stats = report.group_stats
+            end_tag = "PARADO PELO USUÁRIO (ESC)" if report.cancelled else "CONCLUÍDO"
+            stage_title = f"Suite Play v{__version__} — [{end_tag}] {rich_escape(scope_desc)}"
+            active_line_str = ""
+            _refresh_now(force=True)
+    else:
+        # Modo não-TTY (CI, pipes e testes automatizados): saída enxuta sequencial das etapas
+        console.print(f"→ [Etapa 1/2] Mapeando arquivos: {rich_escape(scope_desc)}")
+        stage2_printed = False
+
+        def _on_ffin_plain(res: FileScanResult) -> None:
+            nonlocal stage2_printed
+            if not stage2_printed:
+                stage2_printed = True
+                tot_f = sum(v.found for v in live_stats.values())
+                console.print(f"→ [Etapa 2/2] {tot_f} arquivos encontrados. Varrendo linha por linha:")
+            if res.skipped or res.error:
+                return
+            if name_filter and name_filter not in res.file_path.lower():
+                return
+            inj = res.injection_count
+            inf = res.infection_count
+            line_str = format_audit_progress_line(Path(res.file_path).name, 100, inj, inf)
+            style = "bold red" if (inj + inf) > 0 else "bright_green"
+            console.print(f"[{style}]→ {rich_escape(line_str)}[/{style}]")
+
+        def _on_disc_plain(_c: int, g_stats: Dict[str, GroupStats], _l: str) -> None:
+            nonlocal live_stats
+            live_stats = g_stats
+
+        report = scanner.scan_targets(
+            targets=valid_targets,
+            cancel_event=cancel_event,
+            live_result_callback=_on_ffin_plain,
+            discovery_callback=_on_disc_plain,
+        )
+        # Exibe a tabela consolidada dos tipos encontrados
+        console.print(
+            _build_live_dashboard(
+                f"Suite Play v{__version__} — Inventário e Resultados",
+                report.group_stats,
+                collections.deque(report.all_findings[:8]),
+                len(report.all_findings),
+                collections.deque(),
+                "",
+                include_scanner_box=False,
+            )
+        )
+
+    stop_esc_watcher.set()
+    if esc_watcher is not None:
+        esc_watcher.join(timeout=0.3)
+    signal.signal(signal.SIGINT, original_sigint)
+    if full_system and not report.cancelled and report.total_examined_count > 0:
+        store.mark_full_os_baseline_completed()
+
+    if report.cancelled:
+        console.print(f"[bold yellow]! {t('scan.cancelled')} (ESC/Ctrl+C)[/bold yellow]")
+
+    total_inj = sum(v.injections for v in report.group_stats.values())
+    total_inf = sum(v.infections for v in report.group_stats.values())
+
+    console.print(
+        f"\n[bold]Resumo:[/bold] {report.total_examined_count} examinados | "
+        f"[bright_green]{report.total_clean_count} sem alertas[/bright_green] | "
+        f"[bold red]{len(report.files_with_alerts)} com alertas[/bold red] "
+        f"({total_inj} injection, {total_inf} infection)"
     )
-    cat_counts = report.counts_by_category()
-    cat_str = ", ".join(f"{t('category.' + k)}: {v}" for k, v in cat_counts.items()) or "Nenhuma"
-    summary_table.add_row("Violações por categoria", cat_str)
-    console.print()
-    console.print(summary_table)
+    console.print("[dim]Aviso heurístico: detecções são indícios para revisão humana, não confirmação definitiva.[/dim]")
 
-    clean_files = [
-        f for f in report.files_without_alerts if (not name_filter or name_filter in f.file_path.lower())
-    ]
-    clean_table = Table(
-        title=f"✅ Arquivos Sem Alertas ({len(clean_files)})",
-        header_style="bold green",
-    )
-    clean_table.add_column("Caminho do Arquivo", style="green")
-    clean_table.add_column("Tamanho (bytes)", justify="right")
-    clean_table.add_column("Codificação")
-    for cf in clean_files:
-        clean_table.add_row(cf.file_path, str(cf.size_bytes), cf.encoding_used)
-    if clean_files:
-        console.print()
-        console.print(clean_table)
+    if report.files_with_alerts:
+        summary = Table(title="Tabela consolidada de itens suspeitos / congelados", expand=True)
+        for header in ("Arquivo original", "Status", "Injection", "Infection", "Severidade máx.", "Regras"):
+            summary.add_column(header)
+        for item in report.files_with_alerts:
+            summary.add_row(rich_escape(item.file_path), "CONGELADO" if item.is_frozen else "ALERTA",
+                            str(item.injection_count), str(item.infection_count),
+                            item.highest_severity.value if item.highest_severity else "-",
+                            rich_escape(", ".join(sorted({f.rule_id for f in item.findings}))))
+        console.print(summary)
 
-    console.print()
     for af in report.files_with_alerts:
         if name_filter and name_filter not in af.file_path.lower():
             continue
@@ -235,44 +470,46 @@ def cmd_scan(args: argparse.Namespace) -> int:
         if not filtered_findings:
             continue
 
-        file_table = Table(
-            title=f"⚠️  COM ALERTAS: {af.file_path} ({len(filtered_findings)} indício(s) exibido(s) de {len(af.findings)})",
-            header_style="bold red",
-            show_lines=True,
+        console.print(
+            f"\n[bold red]⚠ {rich_escape(af.file_path)}[/bold red] "
+            f"([yellow]{af.injection_count} injection, {af.infection_count} infection[/yellow]):"
         )
-        file_table.add_column("Regra", style="bold", width=14)
-        file_table.add_column("Severidade", width=12)
-        file_table.add_column("Linha", justify="right", width=7)
-        file_table.add_column("Trecho e Explicação Heurística")
-
         for fn in filtered_findings:
             sev_style = SEVERITY_COLORS.get(fn.severity, "white")
-            detail_block = (
-                f"[bold]{fn.rule_name}[/bold] ([dim]{t('category.' + fn.category.value)} • {fn.source}[/dim])\n"
-                f"[yellow]Trecho:[/yellow] {fn.snippet}\n"
-                f"[white]Motivo:[/white] {fn.description}\n"
-                f"[cyan]Revisão:[/cyan] {fn.guidance}"
+            kind = "INJECTION" if fn.category == Category.PROMPT_INJECTION else "INFECTION"
+            console.print(
+                f"  [{sev_style}][L{fn.line_number or '-'} | {fn.rule_id} | {kind} | {t('severity.' + fn.severity.value)}][/{sev_style}] "
+                f"{rich_escape(fn.rule_name)}\n"
+                f"    [dim]Trecho:[/dim]  {rich_escape(fn.snippet)}\n"
+                f"    [dim]Revisão:[/dim] {rich_escape(fn.guidance)}"
             )
-            file_table.add_row(
-                fn.rule_id,
-                f"[{sev_style}]{t('severity.' + fn.severity.value)}[/{sev_style}]",
-                str(fn.line_number or "-"),
-                detail_block,
-            )
-        console.print(file_table)
 
-    if not report.files_with_alerts:
-        console.print("[bold green]✓ Nenhum indício suspeito foi detectado pelas regras ativas![/bold green]")
-
+    export_failed = False
     if args.json:
         ok, msg = export_report_json(report, Path(args.json).expanduser(), overwrite=True)
-        console.print(f"[{'green' if ok else 'red'}]{msg}[/{'green' if ok else 'red'}]")
+        console.print(f"[{'green' if ok else 'red'}]{rich_escape(msg)}[/{'green' if ok else 'red'}]")
+        export_failed |= not ok
 
     if args.csv:
         ok, msg = export_report_csv(report, Path(args.csv).expanduser(), overwrite=True)
-        console.print(f"[{'green' if ok else 'red'}]{msg}[/{'green' if ok else 'red'}]")
+        console.print(f"[{'green' if ok else 'red'}]{rich_escape(msg)}[/{'green' if ok else 'red'}]")
+        export_failed |= not ok
 
-    console.print(f"\n[dim]🇧🇷 {__author_credit__} • {__website__}[/dim]")
+    table_path = args.save_table
+    if report.files_with_alerts and not table_path and not args.csv and not args.json and sys.stdin.isatty():
+        try:
+            if input("Deseja salvar esta tabela agora? [s/N] ").strip().lower() in {"s", "sim"}:
+                table_path = input("Caminho do CSV (vazio = tabela_suiteplay.csv): ").strip() or "tabela_suiteplay.csv"
+        except (EOFError, KeyboardInterrupt):
+            pass
+    if table_path:
+        ok, msg = export_infected_summary_table(report, Path(table_path).expanduser(), overwrite=False)
+        console.print(f"[{'green' if ok else 'red'}]{rich_escape(msg)}[/{'green' if ok else 'red'}]")
+        export_failed |= not ok
+
+    console.print(f"[dim]{__author_credit__} • {__website__}[/dim]")
+    if export_failed:
+        return 2
     return 1 if (args.fail_on_alerts and len(report.files_with_alerts) > 0) else 0
 
 
@@ -283,7 +520,7 @@ def cmd_rules(args: argparse.Namespace) -> int:
     if sub == "list":
         rules = store.get_all_rules(only_enabled=False)
         table = Table(
-            title=f"Regras e Fontes de Detecção ({len(rules)}) — Dados em: {store.data_dir}",
+            title=f"Regras e Fontes de Detecção ({len(rules)}) — {store.data_dir}",
             header_style="bold cyan",
         )
         table.add_column("Ativa")
@@ -320,17 +557,17 @@ def cmd_rules(args: argparse.Namespace) -> int:
             is_builtin=False,
         )
         ok, msg = store.add_or_update_custom_rule(rule, overwrite=args.overwrite)
-        console.print(f"[{'green' if ok else 'red'}]{msg}[/{'green' if ok else 'red'}]")
+        console.print(f"[{'green' if ok else 'red'}]{rich_escape(msg)}[/{'green' if ok else 'red'}]")
         return 0 if ok else 1
 
     if sub == "toggle":
         ok, msg = store.toggle_rule(args.id)
-        console.print(f"[{'green' if ok else 'red'}]{msg}[/{'green' if ok else 'red'}]")
+        console.print(f"[{'green' if ok else 'red'}]{rich_escape(msg)}[/{'green' if ok else 'red'}]")
         return 0 if ok else 1
 
     if sub == "remove":
         ok, msg = store.remove_custom_rule(args.id)
-        console.print(f"[{'green' if ok else 'red'}]{msg}[/{'green' if ok else 'red'}]")
+        console.print(f"[{'green' if ok else 'red'}]{rich_escape(msg)}[/{'green' if ok else 'red'}]")
         return 0 if ok else 1
 
     if sub == "import":
@@ -340,14 +577,14 @@ def cmd_rules(args: argparse.Namespace) -> int:
             default_source_label=args.source,
         )
         for m in msgs:
-            console.print(m)
-        console.print(f"[bold]Resumo da importação:[/bold] {added} adicionada(s), {skipped} ignorada(s).")
+            console.print(rich_escape(m))
+        console.print(f"[bold]Importação:[/bold] {added} adicionada(s), {skipped} ignorada(s).")
         return 0 if added > 0 or skipped == 0 else 1
 
     if sub == "export":
         dest = Path(args.file).expanduser()
         ok, msg = store.export_custom_rules(dest, fmt=args.format, overwrite=args.overwrite)
-        console.print(f"[{'green' if ok else 'red'}]{msg}[/{'green' if ok else 'red'}]")
+        console.print(f"[{'green' if ok else 'red'}]{rich_escape(msg)}[/{'green' if ok else 'red'}]")
         return 0 if ok else 1
 
     if sub == "plugins":
@@ -363,7 +600,7 @@ def cmd_rules(args: argparse.Namespace) -> int:
 
     if sub == "approve-plugin":
         ok, msg = store.approve_plugin(args.filename, args.consent)
-        console.print(f"[{'green' if ok else 'red'}]{msg}[/{'green' if ok else 'red'}]")
+        console.print(f"[{'green' if ok else 'red'}]{rich_escape(msg)}[/{'green' if ok else 'red'}]")
         return 0 if ok else 1
 
     return 0
@@ -380,9 +617,8 @@ def cmd_about(args: argparse.Namespace) -> int:
         f"• Site Oficial: {__website__}\n"
         f"• Licença: {__license__}\n"
         f"• Diretório local de dados: {store.data_dir}\n"
-        f"• Modo de operação: 100% Local, Offline, Sem IA e Sem Execução de alvos.\n"
-        f"• Doação PayPal ({__donation_email__}):\n  {paypal_url}\n"
-        "  (Nenhum dado de pagamento é coletado ou armazenado pelo aplicativo.)"
+        f"• Modo de operação: Leitura integral 100% Local, Offline, Sem IA e Sem Execução.\n"
+        f"• Doação PayPal ({__donation_email__}):\n  {paypal_url}"
     )
     console.print(Panel(info, title=f"Sobre o {__app_name__}", border_style="green"))
     if args.open_donate:
@@ -400,14 +636,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command")
 
-    ui_parser = subparsers.add_parser("ui", help="Abre a interface interativa multiplataforma (TUI).")
+    ui_parser = subparsers.add_parser("ui", help="Abre a janela interativa multiplataforma (TUI).")
     ui_parser.add_argument("target", nargs="?", help="Pasta ou arquivo inicial opcional.")
 
     scan_parser = subparsers.add_parser(
         "scan",
-        help="Executa varredura heurística por linha de comando com carregador animado.",
+        help="Varre em etapas (Etapa 1: inventário no SO; Etapa 2: tabela fixa + scanner linha por linha; ESC para parar).",
     )
-    scan_parser.add_argument("targets", nargs="+", help="Pastas ou arquivos a examinar.")
+    scan_parser.add_argument(
+        "targets",
+        nargs="*",
+        help="Pastas ou arquivos a examinar (se omitido, varre o SO do usuário).",
+    )
+    scan_parser.add_argument(
+        "--full-system",
+        action="store_true",
+        help="Varre o sistema inteiro (todos os discos locais) em background (demora mais tempo).",
+    )
     scan_parser.add_argument("--no-recursive", action="store_true", help="Não incluir subpastas.")
     scan_parser.add_argument(
         "--no-ignore-dirs",
@@ -417,20 +662,20 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument(
         "--max-size-mb",
         type=float,
-        default=2.0,
-        help="Limite máximo de tamanho por arquivo em MB (padrão: 2.0).",
+        default=0.0,
+        help="Limite opcional em MB (padrão: 0 = SEM LIMITE, analisa o arquivo inteiro).",
     )
     scan_parser.add_argument(
         "--max-depth",
         type=int,
-        default=15,
-        help="Profundidade máxima de subpastas (padrão: 15).",
+        default=25,
+        help="Profundidade máxima de subpastas (padrão: 25).",
     )
     scan_parser.add_argument(
         "--loader-delay-ms",
         type=int,
-        default=25,
-        help="Atraso visual opcional em ms no carregador por arquivo (padrão: 25ms; use 0 em CI).",
+        default=0,
+        help="Compatibilidade (0 = velocidade máxima nativa).",
     )
     scan_parser.add_argument(
         "--severity",
@@ -443,12 +688,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Filtra exibição de alertas por categoria.",
     )
     scan_parser.add_argument("--filter-name", help="Filtra resultados pelo nome/caminho do arquivo.")
-    scan_parser.add_argument("--json", help="Exporta relatório local em JSON para o caminho indicado.")
-    scan_parser.add_argument("--csv", help="Exporta relatório local em CSV para o caminho indicado.")
+    scan_parser.add_argument("--json", help="Exporta relatório local em JSON.")
+    scan_parser.add_argument("--csv", help="Exporta relatório local em CSV.")
+    scan_parser.add_argument("--save-table", help="Salva a tabela consolidada de alertas em CSV.")
+    scan_parser.add_argument("--no-freeze", action="store_true", help="Somente audita, sem mover arquivos suspeitos.")
     scan_parser.add_argument(
         "--fail-on-alerts",
         action="store_true",
-        help="Retorna código de saída 1 caso algum arquivo apresente alertas (útil para CI/pre-commit).",
+        help="Retorna código de saída 1 caso algum arquivo apresente alertas.",
     )
     scan_parser.add_argument(
         "--enable-plugins",
@@ -461,7 +708,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Token explícito obrigatório ao usar --enable-plugins ({PLUGIN_CONSENT_TOKEN}).",
     )
 
-    rules_parser = subparsers.add_parser("rules", help="Administra listas de domínios e regras personalizadas.")
+    freezer_parser = subparsers.add_parser("freezer", help="Lista ou restaura itens da Geladeira local.")
+    freezer_sub = freezer_parser.add_subparsers(dest="freezer_action", required=True)
+    freezer_sub.add_parser("list", help="Lista itens congelados.")
+    thaw_parser = freezer_sub.add_parser("thaw", help="Restaura um item pelo ID, sem sobrescrever arquivos existentes.")
+    thaw_parser.add_argument("id", help="ID FRZ-... exibido em freezer list.")
+    thaw_parser.add_argument("--to", help="Destino alternativo para restauração.")
+
+    rules_parser = subparsers.add_parser("rules", help="Administra listas de links e regras personalizadas.")
     rules_sub = rules_parser.add_subparsers(dest="rules_action", required=True)
 
     rules_sub.add_parser("list", help="Lista todas as regras nativas e personalizadas.")
@@ -497,14 +751,22 @@ def build_parser() -> argparse.ArgumentParser:
     rem_p = rules_sub.add_parser("remove", help="Remove uma regra personalizada pelo código.")
     rem_p.add_argument("id", help="Código da regra personalizada.")
 
-    imp_p = rules_sub.add_parser("import", help="Importa lista/regras locais de arquivo JSON, CSV ou YAML.")
-    imp_p.add_argument("file", help="Caminho do arquivo local a importar.")
-    imp_p.add_argument("--source", help="Rótulo de origem dos dados importados.")
+    imp_p = rules_sub.add_parser(
+        "import",
+        help="Carrega links suspeitos/vírus ou regras a partir de arquivo CSV, MD, TXT, JSON ou YAML.",
+    )
+    imp_p.add_argument("file", help="Caminho do arquivo local (.csv, .md, .txt, .json, .yaml).")
+    imp_p.add_argument("--source", help="Rótulo de origem dos links.")
     imp_p.add_argument("--overwrite", action="store_true", help="Confirma sobrescrita de IDs duplicados.")
 
-    exp_p = rules_sub.add_parser("export", help="Exporta regras personalizadas para JSON ou CSV.")
+    exp_p = rules_sub.add_parser("export", help="Exporta links e regras personalizadas para JSON, CSV, TXT ou MD.")
     exp_p.add_argument("file", help="Caminho do arquivo de destino.")
-    exp_p.add_argument("--format", choices=["json", "csv"], default="json", help="Formato (json ou csv).")
+    exp_p.add_argument(
+        "--format",
+        choices=["json", "csv", "txt", "md"],
+        default="json",
+        help="Formato de exportação (json, csv, txt ou md).",
+    )
     exp_p.add_argument("--overwrite", action="store_true", help="Confirma sobrescrita se o arquivo existir.")
 
     rules_sub.add_parser("plugins", help="Lista plugins Python presentes na pasta local (sem executá-los).")
@@ -541,6 +803,20 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "rules":
         return cmd_rules(args)
+
+    if args.command == "freezer":
+        vault = FreezerVault(data_dir=Path(args.data_dir) if args.data_dir else None)
+        if args.freezer_action == "list":
+            table = Table(title="Geladeira Suite Play")
+            for name in ("ID", "Arquivo original", "SHA-256", "Congelado em"):
+                table.add_column(name)
+            for item in vault.load_entries(only_frozen=True):
+                table.add_row(item.freeze_id, rich_escape(item.original_path), item.sha256, item.frozen_at)
+            console.print(table)
+            return 0
+        ok, msg = vault.thaw_file(args.id, Path(args.to).expanduser() if args.to else None)
+        console.print(rich_escape(msg))
+        return 0 if ok else 2
 
     if args.command == "about":
         return cmd_about(args)

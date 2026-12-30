@@ -1,10 +1,12 @@
-"""Utilitários multiplataforma para diretórios de dados locais e link oficial de doação PayPal."""
+"""Utilitários multiplataforma para diretórios de dados locais, raízes do sistema e link PayPal."""
 
 from __future__ import annotations
 
 import os
+import string
 import sys
 from pathlib import Path
+from typing import List
 from urllib.parse import urlencode
 
 from suiteplay import __donation_email__
@@ -41,6 +43,37 @@ def get_user_data_dir(custom_dir: Path | None = None) -> Path:
     target = base / APP_DIR_NAME
     target.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def get_system_scan_roots() -> List[Path]:
+    """Descobre todas as raízes/unidades locais do sistema operacional de forma segura
+    (sem usar ctypes/winreg/subprocess, mantendo 100% de conformidade com antivírus).
+
+    - Windows: Todas as unidades montadas acessíveis (ex.: C:\\, D:\\).
+    - Linux / macOS: Raiz '/' (o scanner ignora automaticamente pseudo-filesystems como /proc, /sys, /dev).
+    """
+    if sys.platform == "win32":
+        roots: List[Path] = []
+        listdrives = getattr(os, "listdrives", None)
+        if callable(listdrives):
+            for drv in listdrives():
+                p = Path(drv)
+                try:
+                    if p.exists():
+                        roots.append(p)
+                except OSError:
+                    continue
+        else:
+            for letter in string.ascii_uppercase:
+                p = Path(f"{letter}:\\")
+                try:
+                    if p.exists():
+                        roots.append(p)
+                except OSError:
+                    continue
+        return roots or [Path.home().anchor and Path(Path.home().anchor) or Path("C:\\")]
+
+    return [Path("/")]
 
 
 def build_paypal_donation_url(

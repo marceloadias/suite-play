@@ -134,3 +134,75 @@ def test_official_paypal_donation_url() -> None:
     assert "cmd=_donations" in url
     assert "marcelo_augustodias%40hotmail.com" in url
     assert "suiteplay.app" in url
+
+
+def test_import_links_from_txt_md_simple_csv_and_json_list(tmp_path: Path) -> None:
+    """Garante que o usuário possa carregar links suspeitos/vírus por TXT, MD, CSV simples e JSON."""
+    store = RuleStore(data_dir=tmp_path / "appdata_links")
+
+    txt_file = tmp_path / "virus.txt"
+    txt_file.write_text(
+        "# Comentário ignorado\n"
+        "dominio-virus-txt.invalid # Encontrado em phishing\n"
+        "hxxps://defanged-malware[.]invalid/drop.sh\n",
+        encoding="utf-8",
+    )
+
+    md_file = tmp_path / "ameacas.md"
+    md_file.write_text(
+        "# Lista Markdown\n"
+        "- `virus-lista-md.invalid` - Reportado pela comunidade\n"
+        "- [Link malicioso](https://trojan-md.invalid/api/steal)\n"
+        "| Link | Nota |\n"
+        "|---|---|\n"
+        "| `tabela-virus.invalid` | Tabela IOC |\n",
+        encoding="utf-8",
+    )
+
+    simple_csv = tmp_path / "links_simples.csv"
+    simple_csv.write_text(
+        "link,observacao\n"
+        "https://csv-simples-virus.invalid/payload,Encontrado ontem\n",
+        encoding="utf-8",
+    )
+
+    simple_json = tmp_path / "links.json"
+    simple_json.write_text(
+        json.dumps(["json-array-virus.invalid", "https://json-url-virus.invalid/hook"]),
+        encoding="utf-8",
+    )
+
+    a1, _, _ = store.import_rules_from_file(txt_file, default_source_label="TXT Usuário")
+    a2, _, _ = store.import_rules_from_file(md_file, default_source_label="MD Usuário")
+    a3, _, _ = store.import_rules_from_file(simple_csv)
+    a4, _, _ = store.import_rules_from_file(simple_json)
+
+    assert a1 == 2
+    assert a2 == 3
+    assert a3 == 1
+    assert a4 == 2
+
+    # Reimportar o mesmo arquivo TXT não deve duplicar itens existentes
+    dup_added, dup_skipped, _ = store.import_rules_from_file(txt_file)
+    assert dup_added == 0
+    assert dup_skipped == 2
+
+    # Testa detecção real de todos os links importados e exportação para TXT e MD
+    alvo = tmp_path / "documento_com_links.md"
+    alvo.write_text(
+        "1: https://sub.dominio-virus-txt.invalid/abc\n"
+        "2: https://defanged-malware.invalid/drop.sh\n"
+        "3: https://virus-lista-md.invalid\n"
+        "4: https://trojan-md.invalid/api/steal?x=1\n"
+        "5: https://tabela-virus.invalid/login\n"
+        "6: https://csv-simples-virus.invalid/payload\n"
+        "7: https://json-array-virus.invalid/\n",
+        encoding="utf-8",
+    )
+    scanner = SkillScanner(rule_store=store)
+    report = scanner.scan_targets([alvo])
+    assert len(report.all_findings) >= 7
+
+    ok_txt, _ = store.export_custom_rules(tmp_path / "exportado.txt", fmt="txt")
+    ok_md, _ = store.export_custom_rules(tmp_path / "exportado.md", fmt="md")
+    assert ok_txt and ok_md

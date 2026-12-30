@@ -93,6 +93,7 @@ suiteplay scan ./my-skills --severity high --fail-on-alerts
 suiteplay scan ./my-skills --no-recursive --max-size-mb 5 --max-depth 8
 suiteplay scan ./my-skills --no-freeze
 suiteplay freezer list
+suiteplay freezer thaw
 suiteplay freezer thaw FRZ-ID
 suiteplay rules list
 suiteplay about
@@ -101,7 +102,7 @@ suiteplay about --open-sponsor
 
 The scan displays stage progress, totals, a spinner beside the active file, and a consolidated table of alerted or frozen items. Terminal redraws are limited to keep the display steady. Only findings are written as individual entries to the progress log. Use `--progress-log path.jsonl` to save progress and summary events. Findings can be exported as CSV, JSON, Markdown, or text from the menu; `--save-table` saves CSV from the CLI. CSV column names and output text use American English.
 
-The scanner normally freezes a user file only when its heuristic finds a sufficient combination of signals. Freezing stores a verified copy in the local freezer and removes the original after validating it. Built in guards prevent freezing operating system files and Suite Play files. `freezer thaw` verifies SHA-256 before restoring and never overwrites an existing destination. A link match alone does not trigger automatic freezing.
+The scanner normally freezes a user file only when its heuristic finds a sufficient combination of signals. Freezing stores a verified copy in the local freezer and removes the original after validating it. Built in guards prevent freezing operating system files and Suite Play files. In the text menu, `/freezer` → `2` lists frozen items by number; select one and confirm its original path to restore it. In an interactive terminal, `suiteplay freezer thaw` offers the same numbered selection. For scripts, use `suiteplay freezer thaw FRZ-ID`; `--to PATH` selects another destination. Restoration verifies SHA-256 and never overwrites an existing destination. A link match alone does not trigger automatic freezing.
 
 ## Blocklist and exceptions
 

@@ -14,6 +14,7 @@ import suiteplay.cli as cli
 from rich.console import Console
 from rich.spinner import Spinner
 from suiteplay.cli import main
+from suiteplay.freezer import FreezerVault
 from suiteplay.models import create_empty_group_stats
 from suiteplay.rule_store import RuleStore
 
@@ -129,6 +130,47 @@ def test_menu_accepts_english_commands(tmp_path: Path, monkeypatch, capsys) -> N
     output = capsys.readouterr().out
     assert "/rules" in output and "/freezer" in output and "/watch" in output
     assert "Watcher: stopped" in output
+
+
+def _frozen_sample(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    data_dir = tmp_path / "data"
+    original = tmp_path / "suspect.md"
+    original.write_text("Sample content\n", encoding="utf-8")
+    vault = FreezerVault(data_dir=data_dir)
+    monkeypatch.setattr(FreezerVault, "is_os_or_self_protected", lambda self, path: (False, ""))
+    ok, _, entry = vault.freeze_file(original, 1, 0, ["TEST"])
+    assert ok and entry is not None and not original.exists()
+    return data_dir, original
+
+
+def test_menu_restores_frozen_item_by_number(tmp_path: Path, monkeypatch, capsys) -> None:
+    data_dir, original = _frozen_sample(tmp_path, monkeypatch)
+    answers = iter(["/freezer", "2", "1", "y", "/exit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+
+    assert main(["--data-dir", str(data_dir), "menu"]) == 0
+    assert original.read_text(encoding="utf-8") == "Sample content\n"
+    assert not FreezerVault(data_dir=data_dir).load_entries(only_frozen=True)
+    assert str(original) in capsys.readouterr().out
+
+
+def test_cli_restores_frozen_item_by_number(tmp_path: Path, monkeypatch) -> None:
+    data_dir, original = _frozen_sample(tmp_path, monkeypatch)
+    answers = iter(["1", "y"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    monkeypatch.setattr(cli, "_supports_interactive_input", lambda: True)
+
+    assert main(["--data-dir", str(data_dir), "freezer", "thaw"]) == 0
+    assert original.read_text(encoding="utf-8") == "Sample content\n"
+
+
+def test_cli_requires_id_without_interactive_terminal(tmp_path: Path, monkeypatch, capsys) -> None:
+    data_dir, original = _frozen_sample(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "_supports_interactive_input", lambda: False)
+
+    assert main(["--data-dir", str(data_dir), "freezer", "thaw"]) == 2
+    assert "item ID is required" in capsys.readouterr().out
+    assert not original.exists()
 
 
 @pytest.mark.parametrize(("format_choice", "suffix"), [("1", "csv"), ("2", "json"), ("3", "md")])

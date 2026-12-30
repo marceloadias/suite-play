@@ -81,6 +81,37 @@ def _supports_live_terminal() -> bool:
         and "NO_COLOR" not in os.environ
     )
 
+
+def _supports_interactive_input() -> bool:
+    return bool(sys.stdin and sys.stdin.isatty())
+
+
+def choose_and_thaw(vault: FreezerVault, ask, confirm, destination: Path | None = None) -> int:
+    """Restore one frozen item selected by number in a text terminal."""
+    entries = vault.load_entries(only_frozen=True)
+    if not entries:
+        console.print("The freezer is empty.")
+        return 0
+    table = Table(title="Frozen items")
+    for name in ("#", "ID", "Original file", "Frozen at"):
+        table.add_column(name)
+    for number, item in enumerate(entries, 1):
+        table.add_row(str(number), item.freeze_id, rich_escape(item.original_path), item.frozen_at)
+    console.print(table)
+    selection = ask("Item number to restore (0 to cancel): ").strip()
+    if selection in {"", "0"}:
+        return 0
+    item = next((entry for number, entry in enumerate(entries, 1) if selection == str(number)), None)
+    if item is None:
+        console.print("Invalid item number.")
+        return 2
+    restore_path = destination or Path(item.original_path)
+    if not confirm(f"Restore {item.freeze_id} to {restore_path}? [y/N] "):
+        return 0
+    ok, message = vault.thaw_file(item.freeze_id, destination)
+    console.print(rich_escape(message))
+    return 0 if ok else 2
+
 SEVERITY_COLORS = {
     Severity.HIGH: "bold red",
     Severity.MEDIUM: "bold yellow",
@@ -929,8 +960,8 @@ def build_parser() -> argparse.ArgumentParser:
     freezer_parser = subparsers.add_parser("freezer", help="List or restore items in the local freezer.")
     freezer_sub = freezer_parser.add_subparsers(dest="freezer_action", required=True)
     freezer_sub.add_parser("list", help="List frozen items.")
-    thaw_parser = freezer_sub.add_parser("thaw", help="Restore an item by ID without overwriting existing files.")
-    thaw_parser.add_argument("id", help="FRZ-... ID shown by freezer list.")
+    thaw_parser = freezer_sub.add_parser("thaw", help="Choose an item to restore, or provide its ID.")
+    thaw_parser.add_argument("id", nargs="?", help="FRZ-... ID shown by freezer list (optional in an interactive terminal).")
     thaw_parser.add_argument("--to", help="Alternate restore destination.")
 
     rules_parser = subparsers.add_parser("rules", help="Manage link lists and custom rules.")
@@ -1181,6 +1212,18 @@ def main(argv: Optional[List[str]] = None) -> int:
                 table.add_row(item.freeze_id, rich_escape(item.original_path), item.sha256, item.frozen_at)
             console.print(table)
             return 0
+        if args.id is None:
+            if not _supports_interactive_input():
+                console.print("An item ID is required without an interactive terminal. Run 'suiteplay freezer list' first.")
+                return 2
+            try:
+                return choose_and_thaw(
+                    vault, input,
+                    lambda prompt: input(prompt).strip().lower() in {"y", "yes"},
+                    Path(args.to).expanduser() if args.to else None,
+                )
+            except (EOFError, KeyboardInterrupt):
+                return 0
         ok, msg = vault.thaw_file(args.id, Path(args.to).expanduser() if args.to else None)
         console.print(rich_escape(msg))
         return 0 if ok else 2

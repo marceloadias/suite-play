@@ -16,7 +16,8 @@ from suiteplay.rule_store import RuleStore
 
 def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> int:
     # A importação tardia mantém os comandos diretos da CLI independentes do menu.
-    from suiteplay.cli import build_parser, cmd_scan, console, main
+    from suiteplay.cli import build_parser, choose_and_thaw, cmd_scan, console, main
+    from suiteplay.freezer import FreezerVault
 
     prefix = ["--data-dir", str(data_dir)] if data_dir is not None else []
     if progress_log is not None:
@@ -119,11 +120,13 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
                 main(prefix + ["exceptions", "remove", exception_id])
 
     def freezer() -> None:
-        console.print("1. List frozen items\n2. Thaw by ID\n0. Back")
+        console.print("1. List frozen items\n2. Restore by number\n3. Restore by ID\n0. Back")
         choice = ask("Choose: ").strip()
         if choice == "1":
             main(prefix + ["freezer", "list"])
         elif choice == "2":
+            choose_and_thaw(FreezerVault(data_dir=data_dir), ask, yes)
+        elif choice == "3":
             freeze_id = ask("Item ID: ").strip()
             if freeze_id and yes(f"Restore {freeze_id} to its original path? [y/N] "):
                 main(prefix + ["freezer", "thaw", freeze_id])

@@ -74,6 +74,7 @@ Run `suiteplay` in an interactive terminal. The menu accepts typed commands and 
 | `/freezer` | List or restore frozen files |
 | `/report` | Save the most recent findings table |
 | `/watch` | Configure continuous file monitoring |
+| `/sponsor` | Show the official GitHub Sponsors link |
 | `/help` | Show commands |
 | `/cls` | Clear the terminal |
 | `/exit` | Exit silently |
@@ -95,6 +96,7 @@ suiteplay freezer list
 suiteplay freezer thaw FRZ-ID
 suiteplay rules list
 suiteplay about
+suiteplay about --open-sponsor
 ```
 
 The scan displays stage progress, totals, a spinner beside the active file, and a consolidated table of alerted or frozen items. Terminal redraws are limited to keep the display steady. Only findings are written as individual entries to the progress log. Use `--progress-log path.jsonl` to save progress and summary events. Findings can be exported as CSV, JSON, Markdown, or text from the menu; `--save-table` saves CSV from the CLI. CSV column names and output text use American English.
@@ -178,3 +180,7 @@ On Linux or macOS, use `./.venv/bin/python -m pytest -q -p no:cacheprovider --ba
 ## License and credits
 
 Suite Play is licensed under MIT. Copyright and project credit belong to **Marcelo A Dias (Marcelo Augusto Dias)** and **suiteplay.app**. See [LICENSE](LICENSE) for the full license text.
+
+## Support the project
+
+Sponsor Marcelo A Dias through [GitHub Sponsors](https://github.com/sponsors/marceloadias). The same destination appears through `/sponsor`, `suiteplay about`, and `suiteplay about --open-sponsor`. GitHub's repository Sponsor button is configured in `.github/FUNDING.yml`. The legacy `--open-donate` option also opens the GitHub Sponsors page. The PayPal link remains available in the `about` information as an alternative.

@@ -38,6 +38,7 @@ from suiteplay import (
     __domain__,
     __donation_email__,
     __license__,
+    __sponsor_url__,
     __version__,
     __website__,
 )
@@ -795,11 +796,12 @@ def cmd_about(args: argparse.Namespace) -> int:
         f"• License: {__license__}\n"
         f"• Local data directory: {store.data_dir}\n"
         f"• Operation: Local offline scanning without running scanned files.\n"
+        f"• GitHub Sponsors: {__sponsor_url__}\n"
         f"• PayPal donation ({__donation_email__}):\n  {paypal_url}"
     )
     console.print(Panel(info, title=f"About {__app_name__}", border_style="green"))
-    if args.open_donate:
-        webbrowser.open(paypal_url)
+    if args.open_sponsor:
+        webbrowser.open(__sponsor_url__)
     return 0
 
 
@@ -1003,9 +1005,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     about_parser = subparsers.add_parser("about", help="Show project, license, and donation information.")
     about_parser.add_argument(
-        "--open-donate",
+        "--open-sponsor", "--open-donate",
         action="store_true",
-        help="Open the official PayPal donation link in a browser.",
+        dest="open_sponsor",
+        help="Open the official GitHub Sponsors page in a browser.",
     )
 
     return parser

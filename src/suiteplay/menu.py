@@ -8,6 +8,7 @@ import sys
 
 from rich.markup import escape as rich_escape
 
+from suiteplay import __sponsor_url__
 from suiteplay.models import ScanReport
 from suiteplay.reporter import export_infected_summary_table
 from suiteplay.rule_store import RuleStore
@@ -165,6 +166,7 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
         console.print("/freezer    List or restore frozen items")
         console.print("/report     Save the latest scan table")
         console.print("/watch      Configure continuous monitoring")
+        console.print("/sponsor    Show the GitHub Sponsors link")
         console.print("/help       Show these commands")
         console.print("/cls        Clear the terminal")
         console.print("/exit       Exit silently")
@@ -199,6 +201,8 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
                 freezer()
             elif command in {"/watch", "watch"}:
                 watch()
+            elif command in {"/sponsor", "sponsor"}:
+                console.print(f"GitHub Sponsors: {__sponsor_url__}")
             elif command in {"/report", "/relatorio", "report", "relatorio"}:
                 if last_report is None:
                     console.print("No scan has completed in this session.")

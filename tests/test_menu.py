@@ -33,6 +33,18 @@ def test_cli_exposes_text_commands_without_button_ui() -> None:
         parser.parse_args(["ui"])
 
 
+def test_about_opens_official_sponsor_only_when_requested(tmp_path: Path, monkeypatch, capsys) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    base = ["--data-dir", str(tmp_path / "data"), "about"]
+    assert main(base) == 0
+    assert "https://github.com/sponsors/marceloadias" in capsys.readouterr().out
+    assert opened == []
+    assert main(base + ["--open-sponsor"]) == 0
+    assert main(base + ["--open-donate"]) == 0
+    assert opened == ["https://github.com/sponsors/marceloadias"] * 2
+
+
 def test_live_scanner_has_spinner_and_stable_log_height() -> None:
     def render(log_lines: deque[str]) -> str:
         output = StringIO()
@@ -68,14 +80,15 @@ def test_plain_output_when_terminal_disables_color(monkeypatch) -> None:
 def test_menu_accepts_piped_text_commands(tmp_path: Path) -> None:
     result = subprocess.run(
         [sys.executable, "-m", "suiteplay", "--data-dir", str(tmp_path / "dados"), "menu"],
-        input=b"/help\n/exit\n", capture_output=True, timeout=15,
+        input=b"/help\n/sponsor\n/exit\n", capture_output=True, timeout=15,
     )
     assert result.returncode == 0
     output = result.stdout.decode("utf-8")
     assert "/scan" in output and "/freezer" in output
+    assert "https://github.com/sponsors/marceloadias" in output
     assert "Goodbye" not in output and "Até logo" not in output
     assert output.rstrip().endswith("suiteplay>")
-    assert output.count("suiteplay>") == 2
+    assert output.count("suiteplay>") == 3
     assert "\x1b[" not in output
 
 

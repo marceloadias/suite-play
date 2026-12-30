@@ -46,6 +46,7 @@ dev = [
 Homepage = "https://suiteplay.app"
 Repository = "https://github.com/marceloadias/suite-play"
 Issues = "https://github.com/marceloadias/suite-play/issues"
+Funding = "https://github.com/sponsors/marceloadias"
 
 [project.scripts]
 suiteplay = "suiteplay.cli:main"

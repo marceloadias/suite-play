@@ -102,7 +102,39 @@ suiteplay about --open-sponsor
 
 The scan displays stage progress, totals, a spinner beside the active file, and a consolidated table of alerted or frozen items. Terminal redraws are limited to keep the display steady. Only findings are written as individual entries to the progress log. Use `--progress-log path.jsonl` to save progress and summary events. Findings can be exported as CSV, JSON, Markdown, or text from the menu; `--save-table` saves CSV from the CLI. CSV column names and output text use American English.
 
-The scanner normally freezes a user file only when its heuristic finds a sufficient combination of signals. Freezing stores a verified copy in the local freezer and removes the original after validating it. Built in guards prevent freezing operating system files and Suite Play files. In the text menu, `/freezer` → `2` lists frozen items by number; select one and confirm its original path to restore it. In an interactive terminal, `suiteplay freezer thaw` offers the same numbered selection. For scripts, use `suiteplay freezer thaw FRZ-ID`; `--to PATH` selects another destination. Restoration verifies SHA-256 and never overwrites an existing destination. A link match alone does not trigger automatic freezing.
+The scanner normally freezes a user file only when its heuristic finds a sufficient combination of signals. A link match alone does not trigger automatic freezing. Built in guards prevent freezing operating system files and Suite Play files.
+
+## Restore a frozen file
+
+Freezing is reversible. A finding is an indicator for review, not proof of malware. Review the alert and restore a file when you decide it is safe or it was a false positive.
+
+### Step by step in the text menu
+
+1. Run `suiteplay` to open the command menu.
+2. Type `/freezer` and choose `2. Restore by number`.
+3. Read the table of frozen items. It shows each item number, ID, original file path, and freeze time. Enter the number of the file you want to restore. Enter `0` to cancel.
+4. Check the full destination path in the confirmation prompt. Type `y` to restore, or `n` to leave the file frozen.
+5. Read the result. The file returns to its original path if verification succeeds and that path is available.
+
+### Direct terminal commands
+
+In an interactive terminal, `suiteplay freezer thaw` shows the same numbered list and confirmation prompt. To list items without restoring anything, run `suiteplay freezer list`. For scripts or a terminal without interactive input, use the item ID from that list:
+
+```text
+suiteplay freezer list
+suiteplay freezer thaw
+suiteplay freezer thaw FRZ-ID
+suiteplay freezer thaw FRZ-ID --to ./reviewed-file.md
+```
+
+Replace `FRZ-ID` with the actual ID shown by `freezer list`. `--to` restores to another path; it works with the ID command and with numbered selection. If a file already exists at the selected destination, Suite Play stops without overwriting it. Choose a different destination with `--to` if needed.
+
+### What happens to the file
+
+- On freezing, Suite Play copies the file to its local freezer with an inert `.frozen` extension. It checks the copy against the original SHA-256 hash, saves the freezer record, and then removes the original file from its previous path. The contents are not encrypted.
+- On restoration, Suite Play checks the frozen copy's SHA-256 hash, copies it to the selected path, checks the restored copy, and reapplies the recorded file permissions when available. It marks the record as restored and removes the frozen copy after saving the updated record.
+- If the frozen copy is missing or its hash has changed, restoration is blocked. If the destination already exists, it is left untouched. A failed restoration leaves the frozen item available for another attempt, except when an error occurs after the restored copy has already been created; read the displayed path and message before retrying.
+- Restoring a file does not change the detection rules or add an exception. If you scan the same file again with freezing enabled and it still triggers the heuristic, it may be frozen again. Use `suiteplay scan PATH --no-freeze` to audit it without moving it.
 
 ## Blocklist and exceptions
 

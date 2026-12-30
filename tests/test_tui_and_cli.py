@@ -10,7 +10,43 @@ from suiteplay.models import ScanConfig, classify_file_group
 from suiteplay.scanner import SkillScanner
 from suiteplay.rule_store import RuleStore
 from suiteplay.tui import SuitePlayApp
-from textual.widgets import DataTable
+from textual.widgets import DataTable, RichLog, Static
+
+
+def test_tui_full_scan_progress_visible_in_small_terminal(tmp_path: Path, monkeypatch) -> None:
+    """F6, estado e log devem caber em 80x24 e concluir o baseline."""
+    sample_dir = tmp_path / "samples"
+    sample_dir.mkdir()
+    (sample_dir / "clean.md").write_text("# Exemplo limpo", encoding="utf-8")
+    data_dir = tmp_path / "data"
+    monkeypatch.setattr("suiteplay.tui.get_system_scan_roots", lambda: [sample_dir])
+
+    async def _run_ui() -> None:
+        app = SuitePlayApp(data_dir=data_dir)
+        async with app.run_test(size=(80, 24)) as pilot:
+            for selector in ("#btn-full-system-scan", "#live-current-line", "#live-audit-log"):
+                region = app.query_one(selector).region
+                assert region.width > 0 and region.height > 0
+                assert 0 <= region.x < 80 and region.x + region.width <= 80
+                assert 0 <= region.y < 24 and region.y + region.height <= 24
+
+            await pilot.click("#chk-auto-freeze")
+            await pilot.click("#btn-full-system-scan")
+            await pilot.pause(0.2)
+            await pilot.click("#btn-confirm-yes")
+            for _ in range(80):
+                await pilot.pause(0.05)
+                if app.current_report is not None:
+                    break
+            assert app.current_report is not None
+            assert app.current_report.total_examined_count == 1
+            assert app.query_one("#live-audit-log", RichLog).lines
+            assert "CONCLUÍDA" in str(app.query_one("#live-current-line", Static).render())
+            assert RuleStore(data_dir=data_dir).is_full_os_baseline_completed()[0]
+            assert not app.query_one("#btn-start-scan").disabled
+            assert (sample_dir / "clean.md").exists()
+
+    asyncio.run(_run_ui())
 
 
 def test_tui_mounts_and_runs_scan_cleanly(tmp_path: Path) -> None:

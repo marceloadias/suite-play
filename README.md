@@ -46,12 +46,11 @@ Requisitos: **Python 3.10 ou superior**, `pip` e acesso à internet somente dura
 
 As dependências declaradas em `pyproject.toml` são `rich>=13.7.0`, `textual>=0.70.0` e `PyYAML>=6.0.1`. O extra `mcp` instala o SDK oficial `mcp>=2.3,<2.4` no Python 3.10 ou `mcp>=2.3,<3` no Python 3.11+. O extra `dev` instala `pytest>=8.0.0` e `pyinstaller>=6.0.0`. Não é preciso instalar cada pacote separadamente nem usar `requirements.txt` quando você instala o projeto com `pip install -e`.
 
-### Nesta cópia local com `uv` (Windows PowerShell)
+### Com `uv` (Windows PowerShell)
 
-Esta é a rota para `C:\CAMINHO\PARA\suite-play`, inclusive quando a `.venv` não contém `pip`:
+Execute na raiz do repositório, inclusive quando a `.venv` não contém `pip`:
 
 ```powershell
-Set-Location 'C:\CAMINHO\PARA\suite-play'
 $env:UV_CACHE_DIR = Join-Path (Get-Location) '.uv-cache'
 uv sync --extra mcp --extra dev
 uv run --offline --extra mcp --extra dev python -m suiteplay --version
@@ -71,7 +70,7 @@ py -3 -m venv .venv
 .\.venv\Scripts\suiteplay.exe mcp
 ```
 
-Para usar a cópia deste workspace sem clonar novamente, substitua as duas primeiras linhas por `Set-Location 'C:\CAMINHO\PARA\suite-play'`. Se `py -3` não estiver disponível, use `python` com Python 3.10+ instalado. O último comando inicia o servidor MCP e fica aguardando um cliente; para abrir a interface TUI, execute `.\.venv\Scripts\suiteplay.exe` em vez de `mcp`.
+Se o repositório já estiver instalado, entre em sua pasta antes de executar os comandos. Se `py -3` não estiver disponível, use `python` com Python 3.10+ instalado. O último comando inicia o servidor MCP e fica aguardando um cliente; para abrir a interface TUI, execute `.\.venv\Scripts\suiteplay.exe` em vez de `mcp`.
 
 ### No Linux e macOS
 
@@ -102,6 +101,7 @@ suiteplay ui ./examples/skills_demonstracao
 
 - Clique em **📁 Escolher Pasta** ou **📄 Escolher Arquivo** (ou arraste e solte o caminho dentro do campo superior).
 - Clique em **▶ Iniciar varredura (F5)** para pastas/arquivos selecionados, ou em **🖥️ Sistema Inteiro em Background (F6)** para examinar todos os discos locais em segundo plano enquanto continua navegando pelas abas do aplicativo (use **⏹ Cancelar / Esc** a qualquer momento).
+- Em uma janela de terminal de pelo menos 80×24, o botão **F6 Varrer SO**, a etapa atual e o log de arquivos ficam visíveis na aba Scanner. Expanda **Opções e exportação** para ajustar a varredura ou salvar os resultados.
 - Alterne entre as abas **⚠️ Com alertas** e **✅ Sem alertas**, filtre por severidade, categoria ou nome e clique em uma linha para ver o trecho, motivo e orientação de revisão.
 
 ### 2. Modo Linha de Comando (CLI com Carregador Animado)
@@ -156,7 +156,6 @@ Em Linux/macOS, use como `command` o caminho absoluto para `.venv/bin/python` e 
 Para conferir a instalação e executar os testes MCP no PowerShell:
 
 ```powershell
-Set-Location 'C:\CAMINHO\PARA\suite-play'
 $env:UV_CACHE_DIR = Join-Path (Get-Location) '.uv-cache'
 uv sync --extra mcp --extra dev
 $testRoot = Join-Path (Get-Location) ('.suiteplay-test-' + [guid]::NewGuid().ToString('N'))
@@ -164,6 +163,15 @@ uv run --offline --extra mcp --extra dev python -m pytest -q tests\test_mcp_serv
 ```
 
 O servidor expõe `suiteplay_status`, `suiteplay_start_full_system_scan`, `suiteplay_start_target_scan`, `suiteplay_scan_status`, `suiteplay_cancel_scan`, `suiteplay_scan_alerts` e `suiteplay_frozen_items`. As varreduras são assíncronas: o início retorna um `scan_id`, e o cliente consulta o progresso e os resultados com esse identificador. A verificação individual continua bloqueada até o baseline. **O MCP somente audita:** não oferece ferramenta para congelar ou restaurar arquivos, e suas varreduras não movem arquivos. Os resultados MCP incluem caminho, regra, categoria, severidade e linha, sem enviar trechos nem conteúdo dos arquivos.
+
+Para um teste local visível, execute da raiz do projeto:
+
+```powershell
+$env:UV_CACHE_DIR = Join-Path (Get-Location) '.uv-cache'
+uv run --offline --extra mcp python scripts/test_mcp_local.py
+```
+
+Esse comando inicia um cliente MCP de teste, verifica o servidor real por stdio e usa uma pasta temporária para testar o baseline e um alerta. Ele imprime o resultado e salva `relatorio_mcp_local_*.json` na raiz do projeto. **Não varre o SO real nem altera seu baseline.** Em Linux/macOS, após instalar `.[mcp]`, execute `./.venv/bin/python scripts/test_mcp_local.py`.
 
 ### 3. Gerenciando Regras e Listas Personalizadas
 

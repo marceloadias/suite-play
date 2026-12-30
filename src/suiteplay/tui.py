@@ -33,6 +33,7 @@ from textual.widgets import (
     Label,
     Markdown,
     RichLog,
+    Collapsible,
     Select,
     Static,
     TabbedContent,
@@ -241,7 +242,8 @@ class SuitePlayApp(App[None]):
 
     /* TOPO FIXO: Inventário do SO (esquerda) + Resultados ao Vivo (direita) */
     #top-fixed-split {
-        height: 52%;
+        height: 2fr;
+        min-height: 4;
         margin: 0 1;
     }
     #inventory-panel {
@@ -279,7 +281,8 @@ class SuitePlayApp(App[None]):
 
     /* PARTE INFERIOR: Scanner correndo linha por linha */
     #bottom-scanner-box {
-        height: 48%;
+        height: 3fr;
+        min-height: 4;
         margin: 0 1;
         background: #050608;
         border: round #1f2937;
@@ -309,6 +312,7 @@ class SuitePlayApp(App[None]):
         color: #9ca3af;
         padding: 0 2;
     }
+    #scan-options { height: auto; }
     """
 
     def __init__(self, initial_target: Optional[str] = None, data_dir: Optional[Path] = None) -> None:
@@ -338,27 +342,26 @@ class SuitePlayApp(App[None]):
                         )
                         yield Button("Pasta", id="btn-pick-folder", variant="primary")
                         yield Button("Arquivo", id="btn-pick-file")
-                        yield Button("Iniciar Seleção (F5)", id="btn-start-scan", variant="success")
-                        yield Button("Varrer SO Inteiro (F6)", id="btn-full-system-scan", variant="warning")
-                        yield Button("Parar (ESC)", id="btn-cancel-scan", variant="error", disabled=True)
-
                     with Horizontal(classes="row"):
-                        yield Static("", id="baseline-status")
-                        yield Checkbox("Geladeira automática", value=True, id="chk-auto-freeze")
-                    with Horizontal(classes="row"):
-                        yield Checkbox("Subpastas", value=True, id="chk-subfolders")
-                        yield Checkbox("Ignorar .git/node_modules/.venv", value=True, id="chk-ignore-dirs")
-                        yield Label("MB(0=tudo):")
-                        yield Input(value="0", id="inp-max-mb", classes="small-input")
-                        yield Label("Profund.:")
-                        yield Input(value="25", id="inp-max-depth", classes="small-input")
-                        yield Button("JSON", id="btn-export-json", disabled=True)
-                        yield Button("CSV", id="btn-export-csv", disabled=True)
-                    with Horizontal(classes="row"):
-                        yield Button("Tabela CSV", id="btn-table-csv", disabled=True)
-                        yield Button("Tabela JSON", id="btn-table-json", disabled=True)
-                        yield Button("Tabela MD", id="btn-table-md", disabled=True)
-                        yield Button("Tabela TXT", id="btn-table-txt", disabled=True)
+                        yield Button("F5 Seleção", id="btn-start-scan", variant="success")
+                        yield Button("F6 Varrer SO", id="btn-full-system-scan", variant="warning")
+                        yield Button("ESC Parar", id="btn-cancel-scan", variant="error", disabled=True)
+                        yield Checkbox("Geladeira auto", value=True, id="chk-auto-freeze")
+                    with Collapsible(title="Opções e exportação", collapsed=True, id="scan-options"):
+                        with Horizontal(classes="row"):
+                            yield Checkbox("Subpastas", value=True, id="chk-subfolders")
+                            yield Checkbox("Ignorar .git/node_modules/.venv", value=True, id="chk-ignore-dirs")
+                            yield Label("MB(0=tudo):")
+                            yield Input(value="0", id="inp-max-mb", classes="small-input")
+                            yield Label("Profund.:")
+                            yield Input(value="25", id="inp-max-depth", classes="small-input")
+                        with Horizontal(classes="row"):
+                            yield Button("JSON", id="btn-export-json", disabled=True)
+                            yield Button("CSV", id="btn-export-csv", disabled=True)
+                            yield Button("Tabela CSV", id="btn-table-csv", disabled=True)
+                            yield Button("Tabela JSON", id="btn-table-json", disabled=True)
+                            yield Button("Tabela MD", id="btn-table-md", disabled=True)
+                            yield Button("Tabela TXT", id="btn-table-txt", disabled=True)
 
                 # TOPO FIXO: Inventário por tipo + Resultados aparecendo em tempo real
                 with Horizontal(id="top-fixed-split"):
@@ -516,10 +519,13 @@ class SuitePlayApp(App[None]):
         done, when = self.rule_store.is_full_os_baseline_completed()
         for control in ("#target-input", "#btn-pick-folder", "#btn-pick-file", "#btn-start-scan"):
             self.query_one(control).disabled = self._scanning or not done
-        self.query_one("#baseline-status", Static).update(
-            f"🔓 Baseline concluído em {when}; verificação individual liberada."
-            if done else "🔒 Verificação individual bloqueada: conclua primeiro F6 (SO inteiro)."
+        message = (
+            f"🔓 Baseline {when}: F5 liberado."
+            if done else "🔒 F5 bloqueado: conclua F6 para liberar arquivos/pastas."
         )
+        self.query_one("#app-footer-bar", Static).update(message)
+        if not self._scanning and self.current_report is None:
+            self.query_one("#live-current-line", Static).update(message)
 
     def _refresh_freezer_table(self) -> None:
         table = self.query_one("#freezer-table", DataTable)

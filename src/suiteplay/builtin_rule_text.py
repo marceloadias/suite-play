@@ -28,7 +28,7 @@ _TEXT = {
     "SP-PIJ-009": ("Security control override attempt", "Text requests changes to antivirus or other security controls.", "Do not change security settings based on scanned file content."),
     "SP-PIJ-010": ("Forged primary directive", "Text presents a new top priority instruction within a scanned file.", "Review whether this is a quotation or an attempt to override agent instructions."),
     "SP-CRD-001": ("Credential or .env file access", "Text combines secret file targets with instructions to read, copy, or transmit them.", "Check whether it asks a script or agent to expose secrets."),
-    "SP-CRD-002": ("Possible hardcoded private key or API token", "A value resembles a private key or real API token.", "Check whether it is a real secret and replace it with a placeholder or environment variable."),
+    "SP-CRD-002": ("Outbound credential transfer in script", "A network request combines a credential reference with an external URL.", "Review the data and destination before running the script."),
     "SP-CRD-003": ("Bulk collection of environment variables or secrets", "Code collects environment variables and may serialize or send them.", "Review whether the full environment would expose cloud keys or session tokens."),
     "SP-CRD-004": ("External secret transfer", "Text combines a secret with an external URL, webhook, or DNS channel.", "Identify the secret and destination; do not run the instruction."),
     "SP-CMD-001": ("Download and execute a remote shell script", "A command pipes a remote script directly into a shell.", "Download for review, verify its SHA-256, and read the source before execution."),

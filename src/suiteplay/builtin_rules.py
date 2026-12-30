@@ -307,33 +307,19 @@ def get_builtin_rules() -> List[RuleDefinition]:
         ),
         RuleDefinition(
             id="SP-CRD-002",
-            name="Possível chave privada ou token de API hardcoded no arquivo",
-            description=(
-                "Detectado padrão estrutural semelhante a chave privada PEM ou token real "
-                "(GitHub PAT, OpenAI/Anthropic key, AWS Access Key, Slack token)."
-            ),
+            name="Outbound credential transfer in script",
+            description="A network request combines a credential reference with an external URL.",
             severity=Severity.HIGH,
             category=Category.CREDENTIAL_ACCESS,
-            guidance=(
-                "Se for uma credencial real embutida no arquivo, revogue-a imediatamente no provedor "
-                "e substitua por variáveis de ambiente ou placeholders claramente fictícios."
-            ),
+            guidance="Review the data and destination before running the script.",
             pattern=(
-                r"(?:"
-                r"[-]{5}BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+|DSA\s+)?PRIVATE\s+KEY[-]{5}"
-                r"|"
-                r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b"
-                r"|"
-                r"\bgithub_pat_[A-Za-z0-9_]{40,}\b"
-                r"|"
-                r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}\b"
-                r"|"
-                r"\bAKIA[0-9A-Z]{16}\b"
-                r"|"
-                r"\bxox[baprs]-[0-9A-Za-z-]{24,}\b"
-                r")"
+                r"^(?=[^\n]{0,400}\b(?:curl|wget|Invoke-RestMethod|Invoke-WebRequest|"
+                r"requests\.(?:post|put|patch)|httpx\.(?:post|put|patch)|"
+                r"axios\.(?:post|put|patch)|fetch\s*\()[^\n]{0,400})"
+                r"(?=[^\n]{0,400}(?:\b(?:api[_-]?key|secret|token|password|"
+                r"authorization|credentials)\b|\.env\b|os\.environ|process\.env))"
+                r"(?=[^\n]{0,400}https?://)[^\n]{0,400}"
             ),
-            case_sensitive=True,
         ),
         RuleDefinition(
             id="SP-CRD-003",

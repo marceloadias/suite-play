@@ -130,6 +130,18 @@ def _clean_line_snippet(raw_line: str, max_len: int = 180) -> str:
     return visible
 
 
+_TOKEN_VALUE_RE = re.compile(
+    r"\b(?:gh[porus]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|"
+    r"sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}|AKIA[0-9A-Z]{16}|"
+    r"xox[baprs]-[0-9A-Za-z-]{24,})\b"
+)
+
+
+def _redact_token_values(text: str) -> str:
+    """Keep credential values out of findings and exported scan reports."""
+    return _TOKEN_VALUE_RE.sub("[REDACTED TOKEN]", text)
+
+
 class SkillScanner:
     """Scanner heurístico principal separado da camada de interface."""
 
@@ -412,8 +424,8 @@ class SkillScanner:
                     file_path=str(file_path),
                     line_number=line_no,
                     column_number=col_no,
-                    snippet=_clean_line_snippet(raw_line),
-                    matched_text=_sanitize_control_chars(matched_preview),
+                    snippet=_clean_line_snippet(_redact_token_values(raw_line)),
+                    matched_text=_sanitize_control_chars(_redact_token_values(matched_preview)),
                     source=rule.source,
                 )
             )
@@ -497,7 +509,7 @@ class SkillScanner:
                             if isinstance(line_no, int) and 1 <= int(line_no) <= len(all_lines)
                             else ""
                         )
-                        snippet = _clean_line_snippet(str(item.get("snippet") or raw_snip))
+                        snippet = _clean_line_snippet(_redact_token_values(str(item.get("snippet") or raw_snip)))
                         result.findings.append(
                             Finding(
                                 rule_id=str(item.get("rule_id", f"PLG-{plugin_name}")),
@@ -510,7 +522,7 @@ class SkillScanner:
                                 line_number=int(line_no) if isinstance(line_no, int) else None,
                                 column_number=None,
                                 snippet=snippet,
-                                matched_text=_sanitize_control_chars(str(item.get("matched_text", ""))[:120]),
+                                matched_text=_sanitize_control_chars(_redact_token_values(str(item.get("matched_text", ""))[:120])),
                                 source=f"Plugin local: {plugin_name}",
                             )
                         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+import sys
 
 from rich.markup import escape as rich_escape
 
@@ -24,7 +25,9 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
     last_report: ScanReport | None = None
 
     def ask(prompt: str) -> str:
-        # Uma linha completa permite acompanhar o menu em tempo real via Tee-Object.
+        if sys.stdout.isatty():
+            return input(prompt)
+        # Em pipes, uma linha completa permite acompanhar o menu via Tee-Object.
         console.print(prompt, markup=False)
         return input()
 

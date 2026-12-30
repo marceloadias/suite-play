@@ -46,6 +46,14 @@ def test_menu_accepts_piped_text_commands(tmp_path: Path) -> None:
     assert "\x1b[" not in output
 
 
+def test_menu_keeps_terminal_prompt_inline(tmp_path: Path, monkeypatch) -> None:
+    prompts = []
+    monkeypatch.setattr("suiteplay.menu.sys", SimpleNamespace(stdout=SimpleNamespace(isatty=lambda: True)))
+    monkeypatch.setattr("builtins.input", lambda prompt="": prompts.append(prompt) or "/sair")
+    assert main(["--data-dir", str(tmp_path / "dados"), "menu"]) == 0
+    assert prompts == ["suiteplay> "]
+
+
 @pytest.mark.parametrize(("format_choice", "suffix"), [("1", "csv"), ("2", "json"), ("3", "md")])
 def test_menu_baseline_scan_and_save_table(tmp_path: Path, monkeypatch, format_choice: str, suffix: str) -> None:
     data_dir = tmp_path / "dados"

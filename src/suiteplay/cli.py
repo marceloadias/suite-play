@@ -659,6 +659,24 @@ def cmd_about(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_exceptions(args: argparse.Namespace) -> int:
+    store = RuleStore(data_dir=Path(args.data_dir) if args.data_dir else None)
+    if args.exceptions_action == "list":
+        table = Table(title="Exceções de links (escopo exato)")
+        for name in ("ID", "Tipo", "Domínio ou URL", "Motivo"):
+            table.add_column(name)
+        for item in store.load_exceptions():
+            table.add_row(item["id"], item["kind"], rich_escape(item["value"]), rich_escape(item["reason"]))
+        console.print(table)
+        return 0
+    if args.exceptions_action == "add":
+        ok, message = store.add_exception(args.kind, args.value, args.reason)
+    else:
+        ok, message = store.remove_exception(args.id)
+    console.print(rich_escape(message))
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="suiteplay",
@@ -761,7 +779,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_p.add_argument("--name", help="Nome descritivo da regra.")
     add_p.add_argument(
         "--type",
-        choices=["domain", "url", "regex", "literal"],
+        choices=["domain", "url"],
         default="domain",
         help="Tipo do padrão (padrão: domain).",
     )
@@ -789,7 +807,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     imp_p = rules_sub.add_parser(
         "import",
-        help="Carrega links suspeitos/vírus ou regras a partir de arquivo CSV, MD, TXT, JSON ou YAML.",
+        help="Carrega indicadores de links/domínios suspeitos de CSV, MD, TXT, JSON ou YAML.",
     )
     imp_p.add_argument("file", help="Caminho do arquivo local (.csv, .md, .txt, .json, .yaml).")
     imp_p.add_argument("--source", help="Rótulo de origem dos links.")
@@ -806,6 +824,16 @@ def build_parser() -> argparse.ArgumentParser:
     exp_p.add_argument("--overwrite", action="store_true", help="Confirma sobrescrita se o arquivo existir.")
 
     rules_sub.add_parser("plugins", help="Lista plugins Python presentes na pasta local (sem executá-los).")
+
+    exceptions_parser = subparsers.add_parser("exceptions", help="Administra exceções exatas para alertas de links.")
+    exceptions_sub = exceptions_parser.add_subparsers(dest="exceptions_action", required=True)
+    exceptions_sub.add_parser("list", help="Lista domínios e URLs permitidos.")
+    exception_add = exceptions_sub.add_parser("add", help="Adiciona exceção exata de domínio ou URL.")
+    exception_add.add_argument("kind", choices=["domain", "url"])
+    exception_add.add_argument("value")
+    exception_add.add_argument("--reason", default="", help="Motivo documentado do falso positivo.")
+    exception_remove = exceptions_sub.add_parser("remove", help="Remove uma exceção pelo ID.")
+    exception_remove.add_argument("id")
 
     app_plg = rules_sub.add_parser("approve-plugin", help="Aprova explicitamente um plugin Python local por SHA-256.")
     app_plg.add_argument("filename", help="Nome do arquivo .py dentro da pasta plugins.")
@@ -859,6 +887,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "rules":
         return cmd_rules(args)
+
+    if args.command == "exceptions":
+        return cmd_exceptions(args)
 
     if args.command == "freezer":
         vault = FreezerVault(data_dir=Path(args.data_dir) if args.data_dir else None)

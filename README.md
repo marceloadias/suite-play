@@ -35,8 +35,8 @@ O **Suite Play** analisa padrões estáticos explicáveis **sem usar Inteligênc
   5. **Conteúdo Escondido ou Ofuscado** (`SP-OBF-*`): caracteres Unicode invisíveis/Zero-Width/Bidi/Unicode Tags em arquivos `.MD`, blocos longos em Base64 e comentários HTML/CSS ocultos com instruções para IAs.
   6. **Referências Sensíveis** (`SP-REF-*`): acessos a `~/.ssh`, `~/.aws`, `~/.gnupg`, bancos de dados de navegadores/Keychain e persistência (`crontab`, `schtasks`, `LaunchAgents`, `.git/hooks`).
 - **Varredura de Pastas, Arquivos ou Sistema Inteiro (Background):** Além de escolher pastas e arquivos específicos, permite escanear **todos os discos locais do sistema operacional** em segundo plano (background/streaming), avisando claramente que a análise completa leva mais tempo e permitindo continuar navegando na interface ou cancelar a qualquer momento.
-- **Carregamento Universal de Links Suspeitos (`.CSV`, `.MD`, `.TXT`, `.JSON`, `.YAML`):** Acrescente facilmente listas de links ou domínios importantes — ou já identificados como vírus/phishing — a partir de arquivos de texto simples (`.txt`), anotações Markdown (`.md`, listas ou tabelas), planilhas (`.csv`) ou `.json` (suporta inclusive links *defanged* como `hxxps://dominio[.]com`).
-- **Fontes de Detecção e Regras Personalizadas:** Adicione, edite, ative/desative, importe e exporte regras localmente no diretório de dados padrão do seu sistema operacional sem sobrescrever nada sem confirmação.
+- **Carregamento Universal de Links Suspeitos (`.CSV`, `.MD`, `.TXT`, `.JSON`, `.YAML`):** Acrescente listas de indicadores de links ou domínios suspeitos a partir de arquivos de texto (`.txt`), Markdown (`.md`), planilhas (`.csv`) ou `.json` (inclusive links *defanged* como `hxxps://dominio[.]com`). Uma correspondência é um indício, não um diagnóstico de vírus.
+- **Núcleo de detecção protegido:** Regras nativas são sempre ativas e podem ser visualizadas, mas não alteradas, desativadas ou excluídas. A pessoa usuária administra apenas links/domínios da lista de bloqueio e exceções exatas para falsos positivos.
 - **Relatórios Locais Limpos:** Exporte resultados em **JSON** e **CSV** sem incluir o conteúdo integral dos arquivos analisados.
 
 ---
@@ -132,7 +132,7 @@ suiteplay freezer list
 suiteplay freezer thaw FRZ-ID
 ```
 
-O baseline persiste em `settings.json` e libera F5/varreduras individuais após uma execução completa sem cancelamento. O scanner só avalia tipos de arquivo suportados e acessíveis; **não garante que o SO esteja livre de malware**. A Geladeira automática da CLI e TUI copia cada arquivo suspeito para o armazenamento local, verifica SHA-256, registra o índice e só então remove o original. Use `--no-freeze` para auditoria. Arquivos em diretórios protegidos do SO ou do Suite Play permanecem no lugar com status **ALERTA**. A TUI e a CLI mostram a tabela consolidada; a TUI salva CSV, JSON, MD e TXT, e a CLI aceita `--save-table arquivo.csv`.
+O baseline persiste em `settings.json` e libera varreduras individuais após uma execução completa sem cancelamento. O scanner só avalia tipos de arquivo suportados e acessíveis; **não garante que o SO esteja livre de malware**. Com a Geladeira ativa, apenas sinais técnicos distintos em linhas diferentes, incluindo ao menos um alerta alto, autorizam o congelamento automático. Um link suspeito isolado ou uma frase isolada permanecem como **ALERTA** para revisão humana. A Geladeira copia o arquivo, verifica SHA-256, registra o índice e só então remove o original. Use `--no-freeze` para auditoria. Arquivos em diretórios protegidos do SO ou do Suite Play permanecem no lugar. A CLI mostra a tabela consolidada e aceita `--save-table arquivo.csv`.
 
 ### Integração MCP local
 
@@ -171,19 +171,19 @@ uv run --offline --extra mcp python scripts/test_mcp_local.py
 
 Esse comando inicia um cliente MCP de teste, verifica o servidor real por stdio e usa uma pasta temporária para testar o baseline e um alerta. Ele imprime o resultado e salva `relatorio_mcp_local_*.json` na raiz do projeto. **Não varre o SO real nem altera seu baseline.** Em Linux/macOS, após instalar `.[mcp]`, execute `./.venv/bin/python scripts/test_mcp_local.py`.
 
-### 3. Gerenciando Regras e Listas Personalizadas
+### 3. Lista de bloqueio e exceções
 
-Pela interface gráfica (aba **🛡️ Fontes de Detecção e Regras**) ou pela CLI:
+No menu de texto, use `/regras`. Os comandos diretos equivalentes são:
 
 ```bash
-# Listar todas as regras ativas e inativas (e ver onde ficam salvas no seu SO)
+# Visualizar as regras nativas protegidas e os indicadores locais
 suiteplay rules list
 
 # Adicionar um domínio suspeito personalizado
 suiteplay rules add --id USR-DOM-10 --type domain --pattern dominio-suspeito.exemplo \
   --severity high --name "Domínio bloqueado internamente" --source "SecOps Local"
 
-# Carregar listas de links/domínios encontrados como vírus em TXT, MD, CSV ou JSON
+# Carregar listas de indicadores suspeitos em TXT, MD, CSV ou JSON
 suiteplay rules import ./examples/lista_links_suspeitos.txt --source "Minha Lista TXT de Vírus"
 suiteplay rules import ./examples/lista_ameacas_comunidade.md --source "Boletim Markdown"
 suiteplay rules import ./examples/lista_dominios_exemplo.csv
@@ -193,7 +193,16 @@ suiteplay rules import ./examples/regras_personalizadas_exemplo.json
 suiteplay rules export minhas_regras.json --format json
 suiteplay rules export meus_links.txt --format txt
 suiteplay rules export meus_links.md --format md
+
+# Permitir apenas o domínio exato ou a URL exata indicada
+suiteplay exceptions add domain exemplo.com --reason "Falso positivo revisado"
+suiteplay exceptions add url https://exemplo.com/pagina --reason "URL homologada"
+suiteplay exceptions list
+suiteplay exceptions remove EXC-ID
 ```
+
+As exceções ficam em `exceptions.json`. Uma exceção de domínio cobre somente aquele host, sem liberar automaticamente subdomínios; uma exceção de URL cobre somente o endereço completo. Elas suprimem apenas indicadores de link. Detecções de prompt injection, credenciais, exfiltração estrutural e execução continuam ativas. Links na lista de bloqueio são indícios para revisão, não prova de infecção.
+Regras personalizadas antigas do tipo `regex` ou `literal` permanecem preservadas em `custom_rules.json`, mas deixam de ser aplicadas pelo scanner; a lista administrável aceita apenas domínios e URLs.
 
 ### 4. Interface Documentada para Plugins Python (Opcional e Desativada por Padrão)
 

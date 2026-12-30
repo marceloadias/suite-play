@@ -19,7 +19,7 @@ O **Suite Play** foi projetado desde a arquitetura até o processo de build para
    - Sem `eval()`, `exec()` ou `compile()`.
 
 2. **Regras Heurísticas sem Autoassinatura (*AV-Safe Signatures*):**
-   Em `src/suiteplay/builtin_rules.py`, as expressões regulares detectam 100% dos ataques em arquivos externos sem carregar cabeçalhos literais completos de chaves privadas ou *reverse shells* dentro do próprio binário do Suite Play.
+   Em `src/suiteplay/builtin_rules.py`, as expressões regulares procuram padrões conhecidos em arquivos externos; ataques inéditos ou sem esses padrões podem passar despercebidos.
    - Prova contínua: o comando `python scripts/verify_security_hygiene.py` faz o Suite Play escanear a si mesmo (`src/suiteplay/`) e exige **zero alertas**.
 
 3. **Empacotamento Limpo (`--onedir` + `--noupx` + `VSVersionInfo`):**
@@ -37,7 +37,7 @@ Distribuir o arquivo Wheel oficial (`suite_play-0.1.0-py3-none-any.whl`) permite
 ```bash
 pipx install suite-play
 ```
-Como o `.whl` contém apenas código Python puro legível (sem bootloaders binários empacotados) e utiliza o interpretador Python oficial já assinado pela *Python Software Foundation* (Microsoft Authenticode + Apple Notarized), **Windows Defender, SmartScreen, macOS Gatekeeper e Linux aprovam imediatamente sem nenhum alerta**.
+O `.whl` contém código Python legível e evita um bootloader próprio. Isso facilita a auditoria, mas nenhum empacotamento garante aprovação automática pelo Windows Defender, SmartScreen, Gatekeeper ou antivírus de terceiros. Verifique cada pacote gerado no sistema de destino e trate eventuais alertas como casos a investigar.
 
 ---
 
@@ -58,7 +58,7 @@ Quando você publicar os executáveis compilados em **`suiteplay.app`**, siga o 
    - Portal oficial: `https://www.microsoft.com/en-us/wdsi/filesubmission` (*Submit a file for malware analysis → Software developer*).
    - A Microsoft valida o binário limpo, registra o hash SHA-256 nas definições globais do Microsoft Defender e evita falsos positivos heurísticos de Machine Learning nos usuários finais.
 4. **Assinatura Digital Authenticode (Opcional / Recomendado em produção):**
-   Assinar o `suiteplay.exe` e o instalador com `signtool.exe` (ex.: Azure Trusted Signing ou certificado OV/EV Open Source via SignPath.io, que oferece assinatura gratuita para projetos open source no GitHub!) elimina também a tela azul informativa do *Windows SmartScreen*.
+   Assinar o `suiteplay.exe` e o instalador com `signtool.exe` pode ajudar a identificar o editor e reduzir avisos de reputação, mas não garante ausência de alertas do Windows SmartScreen.
 
 #### 🍎 macOS (Gatekeeper, XProtect e Notarização Apple)
 O macOS bloqueia qualquer binário baixado de um navegador (`com.apple.quarantine`) que não esteja assinado e notarizado pela Apple:

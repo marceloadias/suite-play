@@ -342,8 +342,32 @@ class FileScanResult:
 
     @property
     def infection_count(self) -> int:
-        """Total de indícios de links maliciosos/vírus, execução, credenciais ou payloads ofuscados."""
-        return sum(1 for f in self.findings if f.category != Category.PROMPT_INJECTION)
+        """Indícios técnicos não ligados a links; não equivalem a infecção confirmada."""
+        return sum(
+            1 for f in self.findings
+            if f.category in {Category.CREDENTIAL_ACCESS, Category.COMMAND_EXECUTION, Category.OBFUSCATION}
+        )
+
+    @property
+    def freeze_recommended(self) -> bool:
+        """Só congela automaticamente sinais distintos em linhas distintas, fora de exemplos explícitos."""
+        actionable = {
+            Category.PROMPT_INJECTION, Category.CREDENTIAL_ACCESS,
+            Category.COMMAND_EXECUTION, Category.OBFUSCATION,
+        }
+        signals = [
+            finding for finding in self.findings
+            if finding.category in actionable
+            and finding.line_number is not None
+            and not finding.snippet.lower().lstrip().startswith(
+                ("exemplo:", "example:", "por exemplo", "for example", "e.g.")
+            )
+        ]
+        return (
+            len({finding.rule_id for finding in signals}) >= 2
+            and len({finding.line_number for finding in signals}) >= 2
+            and any(finding.severity == Severity.HIGH for finding in signals)
+        )
 
     @property
     def highest_severity(self) -> Optional[Severity]:
@@ -362,6 +386,7 @@ class FileScanResult:
             "skip_reason": self.skip_reason,
             "error": self.error,
             "is_frozen": self.is_frozen,
+            "freeze_recommended": self.freeze_recommended,
             "freeze_id": self.freeze_id,
             "freeze_message": self.freeze_message,
             "findings_count": len(self.findings),

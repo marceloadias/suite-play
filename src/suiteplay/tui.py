@@ -435,8 +435,6 @@ class SuitePlayApp(App[None]):
                                 [
                                     ("Domínio", "domain"),
                                     ("URL", "url"),
-                                    ("Regex", "regex"),
-                                    ("Literal", "literal"),
                                 ],
                                 value="domain",
                                 allow_blank=False,
@@ -464,7 +462,7 @@ class SuitePlayApp(App[None]):
                             yield Button("Ativar/Desativar", id="btn-rule-toggle", variant="warning")
                             yield Button("Remover", id="btn-rule-delete", variant="error")
 
-                        yield Label("[b]Carregar mais links encontrados como vírus (.CSV, .MD, .TXT, .JSON, .YAML)[/b]")
+                        yield Label("[b]Importar indicadores de links/domínios suspeitos (.CSV, .MD, .TXT, .JSON, .YAML)[/b]")
                         with Horizontal(classes="row"):
                             yield Input(
                                 placeholder="Arquivo .csv, .md, .txt, .json ou .yaml...",
@@ -1032,7 +1030,7 @@ class SuitePlayApp(App[None]):
         if 0 <= idx < len(self._all_loaded_rules):
             rule = self._all_loaded_rules[idx]
             if rule.is_builtin:
-                self.notify("Regras nativas só podem ser desativadas.", severity="warning")
+                self.notify("Regras nativas são protegidas e não podem ser removidas.", severity="warning")
                 return
             self.push_screen(
                 ConfirmOverwriteModal(f"Remover regra '{rule.id}'?"),

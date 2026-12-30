@@ -18,6 +18,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
@@ -32,6 +33,54 @@ _DOMAIN_CANDIDATE_RE = re.compile(
 )
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
 _INLINE_URL_RE = re.compile(r"\b(?:https?|hxxps?)://[^\s\"')>\]`]+", re.IGNORECASE)
+
+
+def normalize_link_exception(kind: str, value: str) -> Optional[str]:
+    """Normaliza uma exceção exata; não aceita curingas nem prefixos implícitos."""
+    raw = refang_indicator(value)
+    if not raw or "*" in raw:
+        return None
+    try:
+        if kind == "domain":
+            if "://" in raw:
+                parts = urlsplit(raw)
+                if parts.path not in {"", "/"} or parts.query or parts.fragment or parts.username or parts.password or parts.port is not None:
+                    return None
+                host = parts.hostname
+            else:
+                if ":" in raw:
+                    return None
+                host = raw.strip(".").lower()
+            if host and (_DOMAIN_CANDIDATE_RE.fullmatch(host) or re.fullmatch(r"(?:\d{1,3}\.){3}\d{1,3}", host)):
+                return host.lower().rstrip(".")
+            return None
+        if kind == "url":
+            parts = urlsplit(raw)
+            if parts.scheme.lower() not in {"http", "https"} or not parts.hostname or parts.username or parts.password or parts.fragment:
+                return None
+            port = f":{parts.port}" if parts.port is not None else ""
+            return urlunsplit((parts.scheme.lower(), parts.hostname.lower() + port, parts.path or "/", parts.query, ""))
+    except ValueError:
+        return None
+    return None
+
+
+def link_matches_exception(matched_text: str, exceptions: List[Dict[str, str]]) -> bool:
+    """Aplica exceções apenas ao endereço exato presente no alerta de link."""
+    match = _INLINE_URL_RE.search(matched_text)
+    if not match:
+        return False
+    url = match.group(0).rstrip(".,;")
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return False
+    exact_url = normalize_link_exception("url", url)
+    return any(
+        (item["kind"] == "domain" and host == item["value"])
+        or (item["kind"] == "url" and exact_url == item["value"])
+        for item in exceptions
+    )
 
 
 def refang_indicator(raw: str) -> str:
@@ -221,6 +270,7 @@ class RuleStore:
     def __init__(self, data_dir: Optional[Path] = None) -> None:
         self.data_dir = get_user_data_dir(data_dir)
         self.custom_rules_file = self.data_dir / "custom_rules.json"
+        self.exceptions_file = self.data_dir / "exceptions.json"
         self.settings_file = self.data_dir / "settings.json"
         self.plugins_dir = self.data_dir / "plugins"
         self.plugins_dir.mkdir(parents=True, exist_ok=True)
@@ -239,11 +289,16 @@ class RuleStore:
                 encoding="utf-8",
             )
 
+        if not self.exceptions_file.exists():
+            self.exceptions_file.write_text(
+                json.dumps({"schema_version": 1, "items": []}, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
         if not self.settings_file.exists():
             initial_settings = {
                 "schema_version": 1,
                 "locale": "pt-BR",
-                "disabled_builtin_rules": [],
                 "paypal_official_donation_url": "",
                 "plugins_enabled": False,
                 "approved_plugin_hashes": {},
@@ -265,7 +320,6 @@ class RuleStore:
         return {
             "schema_version": 1,
             "locale": "pt-BR",
-            "disabled_builtin_rules": [],
             "paypal_official_donation_url": "",
             "plugins_enabled": False,
             "approved_plugin_hashes": {},
@@ -296,18 +350,62 @@ class RuleStore:
         return now_utc
 
     def set_builtin_rule_enabled(self, rule_id: str, enabled: bool) -> bool:
-        builtin_ids = {r.id for r in get_builtin_rules()}
-        if rule_id not in builtin_ids:
-            return False
-        settings = self.load_settings()
-        disabled = set(settings.get("disabled_builtin_rules", []))
-        if enabled:
-            disabled.discard(rule_id)
-        else:
-            disabled.add(rule_id)
-        settings["disabled_builtin_rules"] = sorted(disabled)
-        self.save_settings(settings)
-        return True
+        """Compatibilidade com clientes antigos: regras nativas agora são imutáveis."""
+        return False
+
+    def load_exceptions(self) -> List[Dict[str, str]]:
+        try:
+            payload = json.loads(self.exceptions_file.read_text(encoding="utf-8"))
+            raw_items = payload.get("items", []) if isinstance(payload, dict) else []
+            if not isinstance(raw_items, list):
+                return []
+            entries = []
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                kind = str(item.get("kind", ""))
+                value = str(item.get("value", ""))
+                if normalize_link_exception(kind, value) != value:
+                    continue
+                entries.append({
+                    "id": str(item.get("id", "")), "kind": kind, "value": value,
+                    "reason": str(item.get("reason", "")), "created_at": str(item.get("created_at", "")),
+                })
+            return entries
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def _save_exceptions(self, entries: List[Dict[str, str]]) -> None:
+        temporary = self.exceptions_file.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps({"schema_version": 1, "items": entries}, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        os.replace(temporary, self.exceptions_file)
+
+    def add_exception(self, kind: str, value: str, reason: str = "") -> Tuple[bool, str]:
+        normalized = normalize_link_exception(kind, value)
+        if normalized is None:
+            return False, "Exceção inválida. Use um domínio exato ou URL HTTP(S) exata, sem curingas."
+        entries = self.load_exceptions()
+        if any(item["kind"] == kind and item["value"] == normalized for item in entries):
+            return False, "Esta exceção já existe."
+        exception_id = "EXC-" + hashlib.sha256(f"{kind}:{normalized}".encode("utf-8")).hexdigest()[:12].upper()
+        entries.append({
+            "id": exception_id, "kind": kind, "value": normalized,
+            "reason": reason.strip(),
+            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        })
+        self._save_exceptions(entries)
+        return True, f"Exceção {exception_id} adicionada para {kind}: {normalized}."
+
+    def remove_exception(self, exception_id: str) -> Tuple[bool, str]:
+        entries = self.load_exceptions()
+        remaining = [item for item in entries if item["id"] != exception_id]
+        if len(remaining) == len(entries):
+            return False, f"Exceção '{exception_id}' não encontrada."
+        self._save_exceptions(remaining)
+        return True, f"Exceção '{exception_id}' removida."
 
     def load_custom_rules(self) -> List[RuleDefinition]:
         if not self.custom_rules_file.exists():
@@ -315,7 +413,10 @@ class RuleStore:
         try:
             payload = json.loads(self.custom_rules_file.read_text(encoding="utf-8"))
             raw_rules = payload.get("rules", []) if isinstance(payload, dict) else payload
-            return [RuleDefinition.from_dict(item, default_builtin=False) for item in raw_rules]
+            rules = [RuleDefinition.from_dict(item, default_builtin=False) for item in raw_rules]
+            for rule in rules:
+                rule.is_builtin = False
+            return rules
         except (OSError, json.JSONDecodeError, KeyError):
             return []
 
@@ -331,15 +432,17 @@ class RuleStore:
         )
 
     def get_all_rules(self, only_enabled: bool = False) -> List[RuleDefinition]:
-        settings = self.load_settings()
-        disabled_builtins = set(settings.get("disabled_builtin_rules", []))
-
         builtins = get_builtin_rules()
-        for rule in builtins:
-            if rule.id in disabled_builtins:
-                rule.enabled = False
-
-        all_rules = builtins + self.load_custom_rules()
+        builtin_ids = {r.id for r in builtins}
+        custom = [
+            r for r in self.load_custom_rules()
+            if r.id not in builtin_ids
+            and not r.id.upper().startswith("SP-")
+            and r.entry_type in {"domain", "url"}
+            and r.category == Category.SUSPICIOUS_LINKS
+            and normalize_link_exception(r.entry_type, r.pattern) is not None
+        ]
+        all_rules = builtins + custom
         if only_enabled:
             return [r for r in all_rules if r.enabled]
         return all_rules
@@ -348,6 +451,14 @@ class RuleStore:
         self, rule: RuleDefinition, overwrite: bool = False
     ) -> Tuple[bool, str]:
         rule.is_builtin = False
+        if rule.entry_type not in {"domain", "url"} or rule.category != Category.SUSPICIOUS_LINKS:
+            return False, "Somente links e domínios podem ser adicionados à lista de bloqueio."
+        if rule.id.upper().startswith("SP-"):
+            return False, "Códigos SP-* são reservados para regras nativas do Suite Play."
+        normalized = normalize_link_exception(rule.entry_type, rule.pattern)
+        if normalized is None:
+            return False, "Indicador inválido. Use um domínio ou URL HTTP(S) sem curingas."
+        rule.pattern = normalized
         try:
             compile_rule_pattern(rule)
         except (re.error, ValueError) as exc:
@@ -379,13 +490,7 @@ class RuleStore:
     def toggle_rule(self, rule_id: str, enabled: Optional[bool] = None) -> Tuple[bool, str]:
         builtin_ids = {r.id for r in get_builtin_rules()}
         if rule_id in builtin_ids:
-            settings = self.load_settings()
-            disabled = set(settings.get("disabled_builtin_rules", []))
-            currently_enabled = rule_id not in disabled
-            target_state = (not currently_enabled) if enabled is None else enabled
-            self.set_builtin_rule_enabled(rule_id, target_state)
-            estado = "ativada" if target_state else "desativada"
-            return True, f"Regra nativa '{rule_id}' {estado}."
+            return False, f"Regra nativa '{rule_id}' é protegida e não pode ser desativada."
 
         custom_rules = self.load_custom_rules()
         for rule in custom_rules:
@@ -398,6 +503,8 @@ class RuleStore:
         return False, f"Regra '{rule_id}' não encontrada."
 
     def remove_custom_rule(self, rule_id: str) -> Tuple[bool, str]:
+        if rule_id in {r.id for r in get_builtin_rules()}:
+            return False, f"Regra nativa '{rule_id}' é protegida e não pode ser removida."
         custom_rules = self.load_custom_rules()
         filtered = [r for r in custom_rules if r.id != rule_id]
         if len(filtered) == len(custom_rules):

@@ -78,7 +78,10 @@ def run_menu(data_dir: Path | None = None) -> int:
         return report
 
     def rules() -> None:
-        console.print("1. Listar regras\n2. Importar lista\n3. Adicionar domínio\n0. Voltar")
+        console.print(
+            "1. Listar regras\n2. Importar lista de bloqueio\n3. Adicionar domínio suspeito\n"
+            "4. Listar exceções\n5. Permitir domínio ou URL\n6. Remover exceção\n0. Voltar"
+        )
         choice = input("Escolha: ").strip()
         if choice == "1":
             main(prefix + ["rules", "list"])
@@ -91,6 +94,19 @@ def run_menu(data_dir: Path | None = None) -> int:
             domain = input("Domínio: ").strip()
             if rule_id and domain:
                 main(prefix + ["rules", "add", "--id", rule_id, "--pattern", domain])
+        elif choice == "4":
+            main(prefix + ["exceptions", "list"])
+        elif choice == "5":
+            kind = input("Escopo exato: 1 domínio | 2 URL: ").strip()
+            if kind in {"1", "2"}:
+                value = input("Domínio ou URL: ").strip()
+                reason = input("Motivo da exceção: ").strip()
+                if value and yes("Adicionar esta exceção? [s/N] "):
+                    main(prefix + ["exceptions", "add", "domain" if kind == "1" else "url", value, "--reason", reason])
+        elif choice == "6":
+            exception_id = input("ID da exceção: ").strip()
+            if exception_id and yes(f"Remover {exception_id}? [s/N] "):
+                main(prefix + ["exceptions", "remove", exception_id])
 
     def freezer() -> None:
         console.print("1. Listar itens congelados\n2. Descongelar por ID\n0. Voltar")
@@ -104,7 +120,7 @@ def run_menu(data_dir: Path | None = None) -> int:
 
     def help_text() -> None:
         console.print("/scan       Varrer o SO ou, após o baseline, um arquivo/pasta")
-        console.print("/regras     Listar, importar ou adicionar regras")
+        console.print("/regras     Administrar lista de bloqueio e exceções; visualizar regras nativas")
         console.print("/geladeira  Listar ou restaurar itens congelados")
         console.print("/relatorio  Salvar a tabela da última varredura")
         console.print("/ajuda      Mostrar estes comandos")

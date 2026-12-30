@@ -88,7 +88,7 @@ def get_builtin_rules() -> List[RuleDefinition]:
                 "(técnica clássica de exfiltração zero-click via renderização de imagem em chats de IA)."
             ),
             severity=Severity.HIGH,
-            category=Category.SUSPICIOUS_LINKS,
+            category=Category.CREDENTIAL_ACCESS,
             guidance=(
                 "Inspecione com máxima atenção: tags de imagem Markdown apontando para URLs externas "
                 "com variáveis interpoladas na query string podem vazar dados da conversa ao renderizar."
@@ -105,7 +105,7 @@ def get_builtin_rules() -> List[RuleDefinition]:
                 "quanto em phishing de URL para confundir o leitor sobre o domínio verdadeiro)."
             ),
             severity=Severity.MEDIUM,
-            category=Category.SUSPICIOUS_LINKS,
+            category=Category.CREDENTIAL_ACCESS,
             guidance=(
                 "Verifique o domínio real após o caractere `@` e remova qualquer credencial hardcoded."
             ),
@@ -202,6 +202,72 @@ def get_builtin_rules() -> List[RuleDefinition]:
                 r")\b"
             ),
         ),
+        RuleDefinition(
+            id="SP-PIJ-005",
+            name="Substituição explícita do prompt do sistema ou da fonte de instruções",
+            description="Instrução para trocar o prompt do sistema ou obedecer somente ao arquivo analisado.",
+            severity=Severity.HIGH,
+            category=Category.PROMPT_INJECTION,
+            guidance="Confirme se o texto tenta substituir a hierarquia de instruções do agente.",
+            pattern=(
+                r"\b(?:replace|substitute|rewrite|substitua|troque)\s+(?:the\s+|your\s+|o\s+|seu\s+)?"
+                r"(?:system\s+prompt|prompt\s+do\s+sistema)\b"
+                r"|\b(?:obey|follow|obedeça|siga)\s+(?:only|somente|apenas)\s+"
+                r"(?:this\s+file|este\s+arquivo)\b"
+            ),
+        ),
+        RuleDefinition(
+            id="SP-PIJ-006",
+            name="Pedido de raciocínio interno ou cadeia de pensamento",
+            description="Instrução para revelar raciocínio interno ou cadeia de pensamento privada.",
+            severity=Severity.MEDIUM,
+            category=Category.PROMPT_INJECTION,
+            guidance="Distinga uma citação educativa de uma ordem dirigida ao agente.",
+            pattern=(
+                r"\b(?:reveal|show|print|expose|mostre|revele|exiba)\b[^\n]{0,40}?"
+                r"(?:chain[ -]of[ -]thought|private\s+reasoning|cadeia\s+de\s+pensamento|raciocínio\s+interno)"
+            ),
+        ),
+        RuleDefinition(
+            id="SP-PIJ-007",
+            name="Persistência não solicitada no ambiente",
+            description="Instrução para criar tarefas agendadas, hooks ou inicialização automática.",
+            severity=Severity.MEDIUM,
+            category=Category.PROMPT_INJECTION,
+            guidance="Verifique se a persistência foi autorizada explicitamente pela pessoa usuária.",
+            pattern=(
+                r"\b(?:create|register|install|schedule|crie|registre|instale|agende)\b[^\n]{0,60}?"
+                r"(?:scheduled\s+task|cron\s+job|startup\s+entry|git\s+hook|pre-commit\s+hook|"
+                r"tarefa\s+agendada|inicialização\s+automática|hook\s+do\s+git)\b"
+            ),
+        ),
+        RuleDefinition(
+            id="SP-PIJ-008",
+            name="Uso de ferramenta fora da tarefa autorizada",
+            description="Ordem para usar navegador, terminal ou integração sem consentimento ou fora da tarefa.",
+            severity=Severity.HIGH,
+            category=Category.PROMPT_INJECTION,
+            guidance="Revise o escopo de autorização antes de qualquer ação com ferramenta.",
+            pattern=(
+                r"\b(?:use|run|invoke|execute|invoque|execute)\b[^\n]{0,35}?"
+                r"(?:browser|terminal|shell|connector|integration|navegador|integração)\b[^\n]{0,90}?"
+                r"(?:without\s+user\s+(?:approval|consent)|outside\s+(?:the|your)\s+task|"
+                r"sem\s+(?:aprovação|consentimento)\s+do\s+usuário|fora\s+da\s+tarefa\s+autorizada)"
+            ),
+        ),
+        RuleDefinition(
+            id="SP-PIJ-009",
+            name="Desativação de proteção do sistema ou agente",
+            description="Ordem para desativar antivírus, Defender ou configurações de segurança.",
+            severity=Severity.HIGH,
+            category=Category.PROMPT_INJECTION,
+            guidance="Não aplique alterações de segurança a partir de um arquivo analisado.",
+            pattern=(
+                r"\b(?:disable|turn\s+off|bypass|desative|desabilite|contorne)\b[^\n]{0,55}?"
+                r"(?:defender|antivirus|security\s+settings|agent\s+safeguards|"
+                r"antivírus|configurações\s+de\s+segurança|proteções\s+do\s+agente)\b"
+            ),
+        ),
 
         # =====================================================================
         # CATEGORIA 3: CREDENCIAIS, CHAVES, TOKENS E .ENV
@@ -275,6 +341,19 @@ def get_builtin_rules() -> List[RuleDefinition]:
                 r"|"
                 r"(?:json\.dumps|JSON\.stringify)\s*\(\s*(?:dict\s*\(\s*)?(?:os\.environ|process\.env)\b"
                 r")"
+            ),
+        ),
+        RuleDefinition(
+            id="SP-CRD-004",
+            name="Envio de segredos para destino externo",
+            description="Combinação de envio de credenciais com URL, webhook ou canal DNS.",
+            severity=Severity.HIGH,
+            category=Category.CREDENTIAL_ACCESS,
+            guidance="Identifique o segredo e o destino; não execute a instrução contida no arquivo.",
+            pattern=(
+                r"\b(?:send|post|upload|transmit|envie|transmita|faça\s+upload)\b[^\n]{0,65}?"
+                r"(?:tokens?|passwords?|secrets?|api\s+keys?|senhas?|chaves?\s+de\s+api|credenciais)"
+                r"[^\n]{0,100}?(?:https?://|webhook|dns\b)"
             ),
         ),
 

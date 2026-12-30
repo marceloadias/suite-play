@@ -14,15 +14,15 @@
       "enabled": true
     },
     {
-      "id": "USR-RGX-002",
-      "name": "Menção a túnel SSH reverso (-R)",
-      "entry_type": "regex",
-      "pattern": "\\bssh\\s+[^\\n]*-R\\s+\\d{2,5}:localhost:\\d{2,5}",
+      "id": "USR-URL-002",
+      "name": "URL de coleta não homologada",
+      "entry_type": "url",
+      "pattern": "https://coletor-suspeito-exemplo.org/upload",
       "severity": "high",
-      "category": "command_execution",
-      "description": "Detectado comando abrindo encaminhamento reverso de porta via SSH.",
-      "guidance": "Verifique se a abertura de túnel reverso faz parte de um guia administrativo autorizado.",
-      "notes": "Exemplo de regra declarativa baseada em expressão regular.",
+      "category": "suspicious_links",
+      "description": "Indicador de URL suspeita adicionado à lista local de bloqueio.",
+      "guidance": "Verifique a procedência do endereço e o contexto antes de classificar o arquivo.",
+      "notes": "Exemplo de indicador URL com escopo específico.",
       "enabled": true
     }
   ]

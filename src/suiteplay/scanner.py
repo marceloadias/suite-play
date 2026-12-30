@@ -34,7 +34,7 @@ from suiteplay.models import (
     classify_file_group,
     create_empty_group_stats,
 )
-from suiteplay.rule_store import PLUGIN_CONSENT_TOKEN, RuleStore, compile_rule_pattern
+from suiteplay.rule_store import PLUGIN_CONSENT_TOKEN, RuleStore, compile_rule_pattern, link_matches_exception
 
 ProgressCallback = Callable[[int, int, str], None]
 # (file_path, percent_0_to_100, injection_count, infection_count)
@@ -142,6 +142,7 @@ class SkillScanner:
     ) -> None:
         self.config = config or ScanConfig()
         self.rule_store = rule_store
+        self._link_exceptions = rule_store.load_exceptions() if rule_store is not None else []
         self.freezer_vault = freezer_vault or (
             FreezerVault(data_dir=rule_store.data_dir)
             if (rule_store is not None and self.config.auto_freeze_suspicious)
@@ -387,6 +388,8 @@ class SkillScanner:
 
         def _record_finding(rule: RuleDefinition, line_no: int, col_no: int, raw_line: str, matched_str: str) -> None:
             nonlocal inj_live, inf_live
+            if rule.category == Category.SUSPICIOUS_LINKS and link_matches_exception(matched_str, self._link_exceptions):
+                return
             matched_preview = matched_str[:120] + ("..." if len(matched_str) > 120 else "")
             dedup_key = (rule.id, line_no, matched_preview)
             if dedup_key in seen_keys:
@@ -542,7 +545,7 @@ class SkillScanner:
 
         # Se identificou ameaça/mau uso e o modo Geladeira estiver ativo, congela o item suspeito!
         if (
-            result.has_findings
+            result.freeze_recommended
             and self.config.auto_freeze_suspicious
             and self.freezer_vault is not None
             and not (cancel_event and cancel_event.is_set())
@@ -557,6 +560,8 @@ class SkillScanner:
             result.freeze_message = freeze_msg
             if freeze_entry is not None:
                 result.freeze_id = freeze_entry.freeze_id
+        elif result.has_findings and self.config.auto_freeze_suspicious:
+            result.freeze_message = "Alerta para revisão: sinais insuficientes para congelamento automático."
 
         return result
 

@@ -1,0 +1,32 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Packaging / Build / PyInstaller
+build/
+dist/
+*.egg-info/
+*.egg
+*.spec.bak
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Relatórios gerados localmente nos testes manuais
+relatorio_*.json
+relatorio_*.csv

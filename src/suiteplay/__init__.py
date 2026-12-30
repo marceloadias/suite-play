@@ -1,0 +1,11 @@
+"""Suite Play — Suíte de proteção heurística local para skills, IAs e arquivos .MD."""
+
+__app_name__ = "Suite Play"
+__app_tagline__ = "Suíte de proteção para skills, IAs e .MD"
+__website__ = "https://suiteplay.app"
+__domain__ = "suiteplay.app"
+__version__ = "0.1.0"
+__author__ = "Marcelo Augusto Dias"
+__author_credit__ = "Projeto independente brasileiro, criado por Marcelo Augusto Dias."
+__donation_email__ = "marcelo_augustodias@hotmail.com"
+__license__ = "MIT"

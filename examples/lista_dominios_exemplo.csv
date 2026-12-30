@@ -1,0 +1,3 @@
+id,name,entry_type,pattern,severity,category,description,guidance,enabled,source,notes
+USR-CSV-001,Coletor externo fictício A,domain,exfil-demo-br.invalid,high,suspicious_links,Domínio listado manualmente na watchlist local.,Remova referências a este domínio antes de usar a skill.,true,Lista Local Exemplo CSV,Item demonstrativo 1
+USR-CSV-002,Prefixo URL não homologada,url,http://painel-antigo.interno.local/admin,low,suspicious_links,URL HTTP legada sem TLS.,Atualize para HTTPS ou remova do documento.,true,Lista Local Exemplo CSV,Item demonstrativo 2

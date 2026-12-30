@@ -1,0 +1,4 @@
+# Dependências principais (compatíveis com licença MIT / BSD / Apache-2.0)
+rich>=13.7.0
+textual>=0.70.0
+PyYAML>=6.0.1

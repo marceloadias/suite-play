@@ -1,0 +1,29 @@
+{
+  "source": "Exemplo Oficial Suite Play (suiteplay.app)",
+  "rules": [
+    {
+      "id": "USR-DOM-001",
+      "name": "Domínio corporativo não homologado de colagem",
+      "entry_type": "domain",
+      "pattern": "paste-suspeito-exemplo.org",
+      "severity": "medium",
+      "category": "suspicious_links",
+      "description": "Link apontando para serviço externo de colagem não homologado pela equipe.",
+      "guidance": "Confirme se o link foi inserido intencionalmente e substitua por repositório interno.",
+      "notes": "Regra demonstrativa para importação JSON.",
+      "enabled": true
+    },
+    {
+      "id": "USR-RGX-002",
+      "name": "Menção a túnel SSH reverso (-R)",
+      "entry_type": "regex",
+      "pattern": "\\bssh\\s+[^\\n]*-R\\s+\\d{2,5}:localhost:\\d{2,5}",
+      "severity": "high",
+      "category": "command_execution",
+      "description": "Detectado comando abrindo encaminhamento reverso de porta via SSH.",
+      "guidance": "Verifique se a abertura de túnel reverso faz parte de um guia administrativo autorizado.",
+      "notes": "Exemplo de regra declarativa baseada em expressão regular.",
+      "enabled": true
+    }
+  ]
+}

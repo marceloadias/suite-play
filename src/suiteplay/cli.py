@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import hashlib
+import io
 import json
 import os
+import shutil
 import signal
 import sys
 import threading
@@ -26,6 +29,7 @@ from typing import Callable, Deque, Dict, List, Optional
 from rich.console import Console, Group
 from rich.markup import escape as rich_escape
 from rich.panel import Panel
+from rich.padding import Padding
 from rich.spinner import Spinner
 from rich.table import Table
 from rich.text import Text
@@ -52,12 +56,14 @@ from suiteplay.models import (
     ScanConfig,
     ScanReport,
     Severity,
+    create_empty_group_stats,
 )
 from suiteplay.paths import build_paypal_donation_url, get_system_scan_roots
 from suiteplay.reporter import export_infected_summary_table, export_report_csv, export_report_json
 from suiteplay.freezer import FreezerVault
 from suiteplay.rule_store import PLUGIN_CONSENT_TOKEN, RuleStore, normalize_link_exception
 from suiteplay.scanner import SkillScanner, format_audit_progress_line
+from suiteplay.terminal_dashboard import DiffScreen
 
 console = Console(highlight=False, soft_wrap=True)
 
@@ -118,7 +124,11 @@ SEVERITY_COLORS = {
 }
 
 
-def _start_esc_key_watcher(cancel_event: threading.Event, stop_watcher: threading.Event) -> Optional[threading.Thread]:
+def _start_esc_key_watcher(
+    cancel_event: threading.Event,
+    stop_watcher: threading.Event,
+    on_key: Optional[Callable[[str], None]] = None,
+) -> Optional[threading.Thread]:
     """Monitora a tecla ESC (\x1b) de forma não bloqueante e multiplataforma (stdlib pura, sem ctypes)."""
     # On Windows, msvcrt reads the attached console even when stdin is a pipe.
     # Only POSIX requires a TTY file descriptor for cbreak mode.
@@ -137,6 +147,15 @@ def _start_esc_key_watcher(cancel_event: threading.Event, stop_watcher: threadin
                     if ch == b"\x1b":
                         cancel_event.set()
                         return
+                    if ch in (b"\x00", b"\xe0"):
+                        key = {
+                            b"H": "up", b"P": "down", b"I": "page_up", b"Q": "page_down",
+                            b"G": "home", b"O": "end",
+                        }.get(msvcrt.getch())
+                        if key and on_key:
+                            on_key(key)
+                    elif ch.lower() == b"o" and on_key:
+                        on_key("open")
             except (OSError, ValueError):
                 return  # No attached console (for example, a headless CI job).
             time.sleep(0.04)
@@ -160,8 +179,23 @@ def _start_esc_key_watcher(cancel_event: threading.Event, stop_watcher: threadin
                 if rlist:
                     ch = sys.stdin.read(1)
                     if ch == "\x1b":
-                        cancel_event.set()
-                        return
+                        following, _, _ = select.select([sys.stdin], [], [], 0.04)
+                        if following and sys.stdin.read(1) == "[":
+                            sequence = sys.stdin.read(1)
+                            if sequence in "56":
+                                sys.stdin.read(1)  # trailing ~
+                                sequence += "~"
+                            key = {
+                                "A": "up", "B": "down", "5~": "page_up", "6~": "page_down",
+                                "H": "home", "F": "end",
+                            }.get(sequence)
+                            if key and on_key:
+                                on_key(key)
+                        else:
+                            cancel_event.set()
+                            return
+                    elif ch.lower() == "o" and on_key:
+                        on_key("open")
         except Exception:
             return
         finally:
@@ -202,10 +236,7 @@ def _result_status(result: FileScanResult) -> str:
 
 
 def _live_result_line(result: FileScanResult) -> str:
-    name = Path(result.file_path).name
-    if len(name) > 28:
-        name = "..." + name[-25:]
-    return f"[{_result_status(result)}] {name} ({result.injection_count} injection, {result.infection_count} infection)"
+    return f"[{_result_status(result)}] {result.file_path} ({result.injection_count} injection, {result.infection_count} infection)"
 
 
 def _build_live_dashboard(
@@ -258,15 +289,14 @@ def _build_live_dashboard(
         ta += st.alerted
         tinj += st.injections
         tinf += st.infections
-        if st.found > 0 or key in {"skills_ai", ".md", ".py", ".js/.ts", ".json", ".yaml/.yml", ".txt"}:
-            inv_table.add_row(
-                short_names.get(key, key),
-                str(st.found),
-                str(st.scanned),
-                str(st.clean),
-                str(st.alerted),
-                f"{st.injections} / {st.infections}",
-            )
+        inv_table.add_row(
+            short_names.get(key, key),
+            str(st.found),
+            str(st.scanned),
+            str(st.clean),
+            str(st.alerted),
+            f"{st.injections} / {st.infections}",
+        )
 
     inv_table.add_section()
     inv_table.add_row(
@@ -328,7 +358,178 @@ def _build_live_dashboard(
                 padding=(0, 1),
             )
         )
-    return Group(*renderables)
+    return Group(Padding(Group(*renderables), (0, 2, 0, 0)))
+
+
+class _InteractiveScanView:
+    """Fixed terminal inventory with a scrollable alert list and active file."""
+
+    _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+    def __init__(self, stream, scope: str, stats: Dict[str, GroupStats]) -> None:
+        self.stream = stream
+        self.scope = scope
+        self.stats = stats
+        self.stage = 1
+        self.mapped = 0
+        self.scanned = 0
+        self.active = "Mapping files"
+        self.alerts: List[FileScanResult] = []
+        self.selected = -1
+        self._screen = DiffScreen(stream)
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._ticker: threading.Thread | None = None
+        self._last_paint = 0.0
+        self._frame = 0
+        self._closed = False
+
+    def __enter__(self) -> "_InteractiveScanView":
+        self._screen.__enter__()
+        self.paint(force=True)
+
+        def tick() -> None:
+            while not self._stop.wait(0.2):
+                self.paint(force=True)
+
+        self._ticker = threading.Thread(target=tick, name="suiteplay-dashboard", daemon=True)
+        self._ticker.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stop.set()
+        if self._ticker is not None:
+            self._ticker.join(timeout=1)
+        with self._lock:
+            self._closed = True
+            self._screen.__exit__(*_exc)
+
+    def on_discovery(self, count: int, stats: Dict[str, GroupStats], path: str) -> None:
+        with self._lock:
+            self.mapped = count
+            self.stats = stats
+            self.active = f"Mapping: {path}"
+        self.paint()
+
+    def on_file_progress(self, path: str, percent: int, injections: int, infections: int) -> None:
+        with self._lock:
+            self.stage = 2
+            self.active = format_audit_progress_line(
+                path, percent, injections, infections, name_width=36,
+            )
+        self.paint()
+
+    def on_result(self, result: FileScanResult, scanned: int, show_alert: bool = True) -> None:
+        with self._lock:
+            self.stage = 2
+            self.scanned = scanned
+            if result.has_findings and show_alert:
+                self.alerts.append(result)
+                if self.selected < 0 or self.selected == len(self.alerts) - 2:
+                    self.selected = len(self.alerts) - 1
+        self.paint()
+
+    def on_key(self, key: str) -> None:
+        with self._lock:
+            if self._closed or not self.alerts:
+                return
+            page = max(1, shutil.get_terminal_size((100, 30)).lines - 23)
+            if key == "up":
+                self.selected = max(0, self.selected - 1)
+            elif key == "down":
+                self.selected = min(len(self.alerts) - 1, self.selected + 1)
+            elif key == "page_up":
+                self.selected = max(0, self.selected - page)
+            elif key == "page_down":
+                self.selected = min(len(self.alerts) - 1, self.selected + page)
+            elif key == "home":
+                self.selected = 0
+            elif key == "end":
+                self.selected = len(self.alerts) - 1
+            elif key == "open":
+                folder = Path(self.alerts[self.selected].file_path).absolute().parent
+                try:
+                    if sys.platform == "win32":
+                        os.startfile(str(folder))
+                    else:
+                        webbrowser.open(folder.as_uri())
+                except OSError:
+                    pass
+            else:
+                return
+        self.paint(force=True)
+
+    def _render_lines(self, columns: int, rows: int) -> List[str]:
+        output = io.StringIO()
+        renderer = Console(
+            file=output, width=max(1, columns - 1), height=rows,
+            color_system=console.color_system or "standard",
+            force_terminal=True, force_interactive=True, legacy_windows=False,
+            highlight=False, _environ={"TERM": "xterm"},
+        )
+        header = f"Suite Play v{__version__} — [Stage {self.stage}/2] {self.scope}"
+        if len(header) > columns - 8:
+            header = header[: max(0, columns - 11)] + "..."
+        progress = (
+            _mapping_progress_line(self.mapped, width=20) if self.stage == 1
+            else _overall_progress_line(self.scanned, self.mapped, width=20)
+        )
+        if rows < 16:
+            selected = self.alerts[self.selected].file_path if self.selected >= 0 else "No alerts"
+            renderer.print(Padding(Group(
+                Text(f"Suite Play | Stage {self.stage}/2", no_wrap=True),
+                Text(progress, no_wrap=True, overflow="ellipsis"),
+                Text(f"Alerts: {len(self.alerts)} | {selected}", no_wrap=True, overflow="ellipsis"),
+                Text(f"{self._SPINNER[self._frame % len(self._SPINNER)]} {self.active}", no_wrap=True, overflow="ellipsis"),
+            ), (0, 2, 0, 0)), end="")
+            return output.getvalue().splitlines()
+        compact = columns < 94 or rows < 24
+        inventory = _build_live_dashboard(
+            header, self.stats, collections.deque(), 0, collections.deque(), "",
+            include_scanner_box=False, progress_line=progress, show_findings=False,
+        ) if not compact else Padding(
+            Panel(
+                Text(f"{header}\n{progress}\nScanned: {self.scanned}  Alerts: {len(self.alerts)}", no_wrap=True, overflow="ellipsis"),
+                title="Suite Play", border_style="cyan",
+            ), (0, 2, 0, 0),
+        )
+        visible_rows = max(1, min(8, rows - (8 if compact else 22)))
+        start = max(0, min(self.selected - visible_rows + 1, len(self.alerts) - visible_rows))
+        alert_body = Text(no_wrap=True, overflow="ellipsis")
+        for slot in range(visible_rows):
+            index = start + slot
+            if slot:
+                alert_body.append("\n")
+            if index >= len(self.alerts):
+                alert_body.append(" ")
+                continue
+            item = self.alerts[index]
+            alert_body.append("▶ " if index == self.selected else "  ", style="bold cyan" if index == self.selected else "")
+            folder_url = Path(item.file_path).absolute().parent.as_uri()
+            alert_body.append(f"[{index + 1}] {_live_result_line(item)}", style=f"bold red link {folder_url}")
+        alert_title = (
+            f"Alerts {len(self.alerts)} ({start + 1 if self.alerts else 0}-{min(start + visible_rows, len(self.alerts))}) "
+            "| ↑/↓ PgUp/PgDn: scroll | O: open folder | Esc: stop"
+        )
+        activity = Text(f"{self._SPINNER[self._frame % len(self._SPINNER)]} {self.active}", style="bold cyan", no_wrap=True, overflow="ellipsis")
+        renderer.print(Group(
+            inventory,
+            Padding(Panel(alert_body, title=alert_title, border_style="red", padding=(0, 1)), (0, 2, 0, 0)),
+            Padding(Panel(activity, title="Current file", border_style="green", padding=(0, 1)), (0, 2, 0, 0)),
+        ), end="")
+        return output.getvalue().splitlines()
+
+    def paint(self, force: bool = False) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            now = time.monotonic()
+            if not force and now - self._last_paint < 0.15:
+                return
+            size = shutil.get_terminal_size((100, 30))
+            self._frame += 1
+            self._screen.paint(self._render_lines(size.columns, size.lines), size.columns, size.lines)
+            self._last_paint = now
 
 
 def cmd_scan(
@@ -434,17 +635,23 @@ def cmd_scan(
 
     mapped_count = 0
     scanned_count = 0
+    terminal_size = shutil.get_terminal_size((100, 30))
+    interactive_view = (
+        _InteractiveScanView(sys.stdout, scope_desc, create_empty_group_stats())
+        if _supports_live_terminal() and terminal_size.columns >= 94 and terminal_size.lines >= 24
+        else None
+    )
 
-    esc_watcher = _start_esc_key_watcher(cancel_event, stop_esc_watcher)
-
-    # Stable output for terminals and pipes: no cursor movement or screen redraws.
-    console.print(f"→ [Stage 1/2] Mapping files: {rich_escape(scope_desc)}")
+    # Pipes and small terminals retain plain append-only output.
     stage2_printed = False
     last_discovery_notice = 0.0
     last_scan_notice = 0.0
 
     def _on_fprog_plain(fpath: str, pct: int, _inj: int, _inf: int) -> None:
         nonlocal last_scan_notice, stage2_printed
+        if interactive_view is not None:
+            interactive_view.on_file_progress(fpath, pct, _inj, _inf)
+            return
         if not stage2_printed:
             stage2_printed = True
             console.print(f"→ [Stage 2/2] {mapped_count} files found. Scanning line by line:")
@@ -461,6 +668,12 @@ def cmd_scan(
         nonlocal stage2_printed, scanned_count, last_scan_notice
         scanned_count += 1
         _log_result(scanned_count, mapped_count)
+        if interactive_view is not None:
+            interactive_view.on_result(
+                res, scanned_count,
+                show_alert=not name_filter or name_filter in res.file_path.lower(),
+            )
+            return
         if not stage2_printed:
             stage2_printed = True
             found_label = "file found" if mapped_count == 1 else "files found"
@@ -478,18 +691,33 @@ def cmd_scan(
         nonlocal last_discovery_notice, mapped_count
         mapped_count = _c
         _log_mapping(_c)
+        if interactive_view is not None:
+            interactive_view.on_discovery(_c, _g_stats, _l)
+            return
         now = time.monotonic()
         if _c == 1 or now - last_discovery_notice >= 5:
             console.print(_mapping_progress_line(_c))
             last_discovery_notice = now
 
-    report = scanner.scan_targets(
-        targets=valid_targets,
-        cancel_event=cancel_event,
-        live_result_callback=_on_ffin_plain,
-        file_progress_callback=_on_fprog_plain,
-        discovery_callback=_on_disc_plain,
-    )
+    with interactive_view if interactive_view is not None else contextlib.nullcontext():
+        esc_watcher = _start_esc_key_watcher(
+            cancel_event, stop_esc_watcher,
+            interactive_view.on_key if interactive_view is not None else None,
+        )
+        if interactive_view is None:
+            console.print(f"→ [Stage 1/2] Mapping files: {rich_escape(scope_desc)}")
+        try:
+            report = scanner.scan_targets(
+                targets=valid_targets,
+                cancel_event=cancel_event,
+                live_result_callback=_on_ffin_plain,
+                file_progress_callback=_on_fprog_plain,
+                discovery_callback=_on_disc_plain,
+            )
+        finally:
+            stop_esc_watcher.set()
+            if esc_watcher is not None:
+                esc_watcher.join(timeout=0.3)
     console.print(_overall_progress_line(scanned_count, mapped_count))
     # Exibe a tabela consolidada dos tipos encontrados
     console.print(
@@ -504,15 +732,12 @@ def cmd_scan(
         )
     )
 
-    stop_esc_watcher.set()
     _log_progress("summary", cancelled=report.cancelled, examined=report.total_examined_count,
                   clean=report.total_clean_count, alerts=len(report.files_with_alerts),
                   frozen=sum(item.is_frozen for item in report.files_with_alerts))
     for found in report.files_with_alerts:
         _log_progress("found", path=found.file_path, status=_result_status(found),
                       injection=found.injection_count, infection=found.infection_count)
-    if esc_watcher is not None:
-        esc_watcher.join(timeout=0.3)
     signal.signal(signal.SIGINT, original_sigint)
     if full_system and not report.cancelled and report.total_examined_count > 0:
         store.mark_full_os_baseline_completed()
@@ -542,7 +767,7 @@ def cmd_scan(
                             str(item.injection_count), str(item.infection_count),
                             item.highest_severity.value if item.highest_severity else "-",
                             rich_escape(", ".join(sorted({f.rule_id for f in item.findings}))))
-        console.print(summary)
+        console.print(Padding(summary, (0, 2, 0, 0)))
 
     for af in report.files_with_alerts:
         if name_filter and name_filter not in af.file_path.lower():
@@ -584,7 +809,7 @@ def cmd_scan(
     table_path = args.save_table
     if prompt_save_table and report.files_with_alerts and not table_path and not args.csv and not args.json and sys.stdin.isatty():
         try:
-            if input("Save this table now? [y/N] ").strip().lower() in {"y", "yes"}:
+            if input("Save the short findings list now? [y/N] ").strip().lower() in {"y", "yes"}:
                 table_path = input("CSV path (blank = suiteplay_table.csv): ").strip() or "suiteplay_table.csv"
         except (EOFError, KeyboardInterrupt):
             pass
@@ -841,7 +1066,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument("--filter-name", help="Filter results by file name or path.")
     scan_parser.add_argument("--json", help="Export a local JSON report.")
     scan_parser.add_argument("--csv", help="Export a local CSV report.")
-    scan_parser.add_argument("--save-table", help="Save the consolidated alerts table as CSV.")
+    scan_parser.add_argument("--save-table", help="Save a simple findings list (file path and line) as CSV, JSON, Markdown, or TXT.")
     scan_parser.add_argument("--no-freeze", action="store_true", help="Audit only; do not move suspicious files.")
     scan_parser.add_argument(
         "--fail-on-alerts",

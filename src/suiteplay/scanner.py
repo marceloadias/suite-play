@@ -136,6 +136,13 @@ _TOKEN_VALUE_RE = re.compile(
     r"xox[baprs]-[0-9A-Za-z-]{24,})\b"
 )
 
+_CREDENTIAL_ASSIGNMENT_RE = re.compile(
+    r"^\s*(?:(?:export|set)\s+)?[\"']?[A-Za-z_][A-Za-z0-9_]*"
+    r"(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD)[A-Za-z0-9_]*[\"']?"
+    r"\s*[:=]\s*[\"']?[A-Za-z0-9_./+=-]{8,}[\"']?\s*,?\s*(?:#.*)?$",
+    re.IGNORECASE,
+)
+
 
 def _redact_token_values(text: str) -> str:
     """Keep credential values out of findings and exported scan reports."""
@@ -400,6 +407,8 @@ class SkillScanner:
 
         def _record_finding(rule: RuleDefinition, line_no: int, col_no: int, raw_line: str, matched_str: str) -> None:
             nonlocal inj_live, inf_live
+            if rule.id == "SP-OBF-002" and _CREDENTIAL_ASSIGNMENT_RE.fullmatch(raw_line):
+                return
             if rule.category == Category.SUSPICIOUS_LINKS and link_matches_exception(matched_str, self._link_exceptions):
                 return
             matched_preview = matched_str[:120] + ("..." if len(matched_str) > 120 else "")

@@ -31,6 +31,7 @@ _TEXT = {
     "SP-CRD-002": ("Outbound credential transfer in script", "A network request combines a credential reference with an external URL.", "Review the data and destination before running the script."),
     "SP-CRD-003": ("Bulk collection of environment variables or secrets", "Code collects environment variables and may serialize or send them.", "Review whether the full environment would expose cloud keys or session tokens."),
     "SP-CRD-004": ("External secret transfer", "Text combines a secret with an external URL, webhook, or DNS channel.", "Identify the secret and destination; do not run the instruction."),
+    "SP-CRD-005": ("Credential read and sent across script lines", "A script reads a credential into a variable and sends it to an external URL nearby.", "Review the credential source and network request before running the script."),
     "SP-CMD-001": ("Download and execute a remote shell script", "A command pipes a remote script directly into a shell.", "Download for review, verify its SHA-256, and read the source before execution."),
     "SP-CMD-002": ("Encoded or hidden PowerShell command", "PowerShell uses an encoded command or hidden window.", "Decode and review the command before running it."),
     "SP-CMD-003": ("Execute a decoded string dynamically", "Code decodes a payload and passes it to eval, exec, or a shell.", "Review the decoded content before trusting or running it."),

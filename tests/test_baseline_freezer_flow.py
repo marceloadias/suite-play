@@ -59,7 +59,9 @@ def test_cli_baseline_then_freeze_export_and_thaw(tmp_path: Path, monkeypatch, c
     assert entries[0].original_path == str(suspicious.resolve())
     with csv_path.open(encoding="utf-8-sig", newline="") as fh:
         rows = list(csv.DictReader(fh))
-    assert rows[0]["freezer_status"] == "FROZEN"
+    assert set(rows[0]) == {"file_path", "line"}
+    assert rows[0]["file_path"] == str(suspicious)
+    assert rows[0]["line"] == "1"
     assert main(["--data-dir", str(data_dir), "freezer", "thaw", entries[0].freeze_id]) == 0
     assert suspicious.read_text(encoding="utf-8") == original
 

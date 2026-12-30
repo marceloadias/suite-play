@@ -354,6 +354,27 @@ def get_builtin_rules() -> List[RuleDefinition]:
                 r"[^\n]{0,100}?(?:https?://|webhook|dns\b)"
             ),
         ),
+        RuleDefinition(
+            id="SP-CRD-005",
+            name="Credential read and sent across script lines",
+            description="A script reads a credential into a variable and sends it to an external URL nearby.",
+            severity=Severity.HIGH,
+            category=Category.CREDENTIAL_ACCESS,
+            guidance="Review the credential source and network request before running the script.",
+            pattern=(
+                r"^[ \t]*\$?(?P<secret_var>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*"
+                r"(?:os\.environ(?:\.get)?\s*(?:\(|\[)|process\.env(?:\.|\[)|"
+                r"Get-Content\s+|open\s*\()"
+                r"[^\n]{0,120}(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|"
+                r"\.env\b|id_rsa\b|credentials\.json\b)[^\n]{0,120}\n"
+                r"[\s\S]{0,500}?\b(?:requests\.(?:post|put|patch)|"
+                r"httpx\.(?:post|put|patch)|axios\.(?:post|put|patch)|"
+                r"fetch\s*\(|curl\b|Invoke-WebRequest\b|Invoke-RestMethod\b)"
+                r"(?=[^\n]{0,250}https?://)(?=[^\n]{0,250}\b(?P=secret_var)\b)"
+                r"[^\n]{0,250}"
+            ),
+            multiline=True,
+        ),
 
         # =====================================================================
         # CATEGORIA 4: DOWNLOAD, EXECUÇÃO REMOTA E TRANSMISSÃO DE DADOS

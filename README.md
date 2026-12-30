@@ -72,7 +72,7 @@ Run `suiteplay` in an interactive terminal. The menu accepts typed commands and 
 | `/blacklist` | Manage blocked domains and URLs |
 | `/rules` | View built in rules and manage custom link indicators |
 | `/freezer` | List or restore frozen files |
-| `/report` | Save the most recent findings table |
+| `/report` | Save file paths and line numbers from the latest scan |
 | `/watch` | Configure continuous file monitoring |
 | `/sponsor` | Show the official GitHub Sponsors link |
 | `/help` | Show commands |
@@ -100,7 +100,9 @@ suiteplay about
 suiteplay about --open-sponsor
 ```
 
-Scans print a short progress line at intervals without moving the cursor or redrawing the terminal. The current file, scanned count, and overall progress remain visible; only alerted files get individual result lines. The final inventory and consolidated findings appear after the scan. Use `--progress-log path.jsonl` to save progress and summary events. Findings can be exported as CSV, JSON, Markdown, or text from the menu; `--save-table` saves CSV from the CLI. CSV column names and output text use American English.
+In an interactive terminal with enough room, a fixed dashboard shows category counts, progress, a scrollable list of alerted files, and the current file. Each alert shows its path and links to its containing folder in terminals that support links. Use Up/Down, Page Up/Page Down, Home, or End to browse alerts while scanning; press `O` to open the selected file's folder. Esc stops the scan and Ctrl+C interrupts it. The dashboard updates changed rows and adapts to terminal resizing. Small terminals and redirected output use plain progress lines with full alert paths. The final inventory and consolidated findings appear after the scan. Use `--progress-log path.jsonl` to save machine readable progress events. The menu's `/report` command and CLI `--save-table` save a simple findings list: only the full file path and the line number, one entry per affected line. CSV and JSON are available for this short list. Use `--csv` or `--json` for detailed machine readable scan reports.
+
+Stored API keys, tokens, and credentials alone do not produce an infection alert. The scanner looks for suspicious instructions, execution, or outbound transfer behavior. Alerts remain heuristic indicators for review.
 
 The scanner normally freezes a user file only when its heuristic finds a sufficient combination of signals. A link match alone does not trigger automatic freezing. Built in guards prevent freezing operating system files and Suite Play files.
 

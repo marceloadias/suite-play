@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 import sys
 import re
+import json
+import time
 import threading
 from collections import deque
 from io import StringIO
@@ -18,7 +20,9 @@ from rich.spinner import Spinner
 from suiteplay.cli import main
 from suiteplay.freezer import FreezerVault
 from suiteplay.models import create_empty_group_stats
+from suiteplay.models import FileScanResult
 from suiteplay.rule_store import RuleStore
+from suiteplay.terminal_dashboard import DiffScreen
 
 
 def test_default_command_shows_help_without_tty(tmp_path: Path) -> None:
@@ -102,6 +106,8 @@ def test_final_inventory_keeps_counts_without_live_scanner_panel() -> None:
     rendered = output.getvalue()
     assert "TOTAL" in rendered and "100% (2/2)" in rendered
     assert "Line by line scanner" not in rendered
+    assert any(line.rstrip().endswith("┐") for line in rendered.splitlines())
+    assert all(line.endswith("  ") for line in rendered.splitlines() if "│" in line)
 
 
 def test_mapping_bar_moves_without_a_misleading_percentage() -> None:
@@ -121,6 +127,87 @@ def test_mapping_bar_moves_without_a_misleading_percentage() -> None:
     assert "128 files found" in output.getvalue()
 
 
+def test_live_alert_path_is_complete() -> None:
+    result = FileScanResult(file_path=r"C:\Projects\agent\README.md", relative_path="README.md", size_bytes=1)
+    assert result.file_path in cli._live_result_line(result)
+
+
+def test_diff_screen_updates_only_changed_rows_and_resize() -> None:
+    output = StringIO()
+    with DiffScreen(output) as screen:
+        screen.paint(["inventory", "current-a"], 100, 30)
+        first = output.getvalue()
+        screen.paint(["inventory", "current-b"], 100, 30)
+        second = output.getvalue()[len(first):]
+        assert "\x1b[2J" not in second
+        assert "\x1b[1;1H" not in second
+        assert "\x1b[2;1H" in second
+        screen.paint(["inventory", "current-b"], 80, 25)
+    assert output.getvalue().count("\x1b[2J") == 2
+    assert output.getvalue().count("\x1b[?1049h") == 1
+
+
+def test_interactive_alert_view_keeps_current_file_visible_and_scrolls(monkeypatch) -> None:
+    output = StringIO()
+    view = cli._InteractiveScanView(output, "Example scan", create_empty_group_stats())
+    view.alerts = [
+        FileScanResult(file_path=f"/projects/{index}/README.md", relative_path="README.md", size_bytes=1)
+        for index in range(20)
+    ]
+    view.selected = 19
+    view.scope = "Operating system (" + "C:\\, " * 300 + ")"
+    for columns, rows in [(100, 30), (94, 24), (80, 20), (60, 12)]:
+        rendered = view._render_lines(columns, rows)
+        assert len(rendered) <= rows - 1
+        assert any("Current file" in line for line in rendered[-3:]) if rows >= 16 else len(rendered) == 4
+    monkeypatch.setattr(view, "paint", lambda **_kwargs: None)
+    view.on_key("up")
+    assert view.selected == 18
+    view.on_key("home")
+    assert view.selected == 0
+    view.on_key("end")
+    assert view.selected == 19
+    folder = Path(view.alerts[19].file_path).absolute().parent
+    assert folder.as_uri() in "\n".join(view._render_lines(100, 30))
+    opened: list[str] = []
+    if sys.platform == "win32":
+        monkeypatch.setattr(cli.os, "startfile", opened.append)
+        expected = str(folder)
+    else:
+        monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+        expected = folder.as_uri()
+    view.on_key("open")
+    assert opened == [expected]
+
+
+def test_many_progress_events_do_not_clear_or_move_inventory(monkeypatch) -> None:
+    output = StringIO()
+    monkeypatch.setattr(cli.shutil, "get_terminal_size", lambda _fallback: __import__("os").terminal_size((100, 30)))
+    view = cli._InteractiveScanView(output, "Example scan", create_empty_group_stats())
+    view.stage = 2
+    with view._screen:
+        view.paint(force=True)
+        for index in range(80):
+            view.on_file_progress(f"/projects/file-{index}.md", index % 100, 0, 0)
+            view.paint(force=True)
+    rendered = output.getvalue()
+    assert rendered.count("\x1b[2J") == 1
+    assert rendered.count("\x1b[1;1H") == 1
+    assert rendered.count("\x1b[?1049h") == 1
+
+
+def test_slow_scan_keeps_spinner_alive_without_clearing(monkeypatch) -> None:
+    output = StringIO()
+    monkeypatch.setattr(cli.shutil, "get_terminal_size", lambda _fallback: __import__("os").terminal_size((100, 30)))
+    view = cli._InteractiveScanView(output, "Slow scan", create_empty_group_stats())
+    with view:
+        time.sleep(0.46)
+    rendered = output.getvalue()
+    assert rendered.count("\x1b[2J") == 1
+    assert rendered.count("\x1b[?1049h") == 1
+    assert rendered.count("\x1b[28;1H") >= 2
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows console keyboard API")
 def test_escape_watcher_reads_console_when_stdin_is_piped(monkeypatch) -> None:
     import msvcrt
@@ -135,6 +222,23 @@ def test_escape_watcher_reads_console_when_stdin_is_piped(monkeypatch) -> None:
     assert cancel_event.wait(1)
     stop_event.set()
     watcher.join(timeout=1)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows console keyboard API")
+def test_alert_navigation_keys_do_not_cancel_scan(monkeypatch) -> None:
+    import msvcrt
+
+    keys = [b"\xe0", b"H", b"o", b"\x1b"]
+    monkeypatch.setattr(msvcrt, "kbhit", lambda: bool(keys))
+    monkeypatch.setattr(msvcrt, "getch", lambda: keys.pop(0))
+    cancel_event = threading.Event()
+    stop_event = threading.Event()
+    received: list[str] = []
+    watcher = cli._start_esc_key_watcher(cancel_event, stop_event, received.append)
+    assert watcher is not None
+    assert cancel_event.wait(1)
+    watcher.join(timeout=1)
+    assert received == ["up", "open"]
 
 
 def test_plain_output_when_terminal_disables_color(monkeypatch) -> None:
@@ -266,5 +370,10 @@ def test_menu_baseline_scan_and_save_table(tmp_path: Path, monkeypatch, format_c
     assert RuleStore(data_dir=data_dir).is_full_os_baseline_completed()[0]
     assert suspicious.exists()
     assert table.exists()
-    assert "ALERT" in table.read_text(encoding="utf-8-sig")
+    saved = table.read_text(encoding="utf-8-sig")
+    if suffix == "json":
+        assert json.loads(saved) == [{"file_path": str(suspicious), "line": 1}]
+    else:
+        assert str(suspicious) in saved and "1" in saved
+    assert "ALERT" not in saved and "freezer_status" not in saved
     assert '"event": "summary"' in progress_log.read_text(encoding="utf-8")

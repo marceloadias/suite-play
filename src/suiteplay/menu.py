@@ -85,7 +85,7 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
         if not captured:
             return None
         report = captured[0]
-        if yes("Save the consolidated table now? [y/N] "):
+        if yes("Save the short findings list now? [y/N] "):
             save_report(report)
         return report
 
@@ -167,7 +167,7 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
         console.print("/rules      Manage rules and link exceptions")
         console.print("/blacklist  Manage suspicious domains and URLs")
         console.print("/freezer    List or restore frozen items")
-        console.print("/report     Save the latest scan table")
+        console.print("/report     Save file paths and line numbers from the latest scan")
         console.print("/watch      Configure continuous monitoring")
         console.print("/sponsor    Show the GitHub Sponsors link")
         console.print("/help       Show these commands")

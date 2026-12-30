@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 from typing import Tuple
 
@@ -132,7 +133,7 @@ def export_infected_summary_table(
     destination: Path,
     overwrite: bool = True,
 ) -> Tuple[bool, str]:
-    """Salva/baixa especificamente a Tabela Final de Itens Suspeitos / Infectados / Congelados."""
+    """Save a short list containing only each alerted path and line number."""
     if destination.exists() and not overwrite:
         return False, f"File '{destination}' already exists."
 
@@ -140,45 +141,26 @@ def export_infected_summary_table(
     suffix = destination.suffix.lower()
     if suffix not in {".csv", ".json", ".md", ".txt"}:
         return False, "Unsupported table format; use .csv, .json, .md, or .txt."
-    fieldnames = [
-        "freezer_status",
-        "freeze_id",
-        "original_file",
-        "injection_count",
-        "infection_count",
-        "total_alerts",
-        "max_severity",
-        "triggered_rules",
-        "system_notice",
-    ]
-
-    rows = []
+    rows: list[dict[str, str | int]] = []
+    seen: set[tuple[str, int | None]] = set()
     for f_res in report.files_with_alerts:
-        rows.append({
-            "freezer_status": "FROZEN" if f_res.is_frozen else "ALERT",
-            "freeze_id": f_res.freeze_id or "-",
-            "original_file": f_res.file_path,
-            "injection_count": f_res.injection_count,
-            "infection_count": f_res.infection_count,
-            "total_alerts": len(f_res.findings),
-            "max_severity": f_res.highest_severity.value if f_res.highest_severity else "",
-            "triggered_rules": ", ".join(sorted({fn.rule_id for fn in f_res.findings})),
-            "system_notice": f_res.freeze_message or "Heuristic indicator for human review.",
-        })
+        safe_path = re.sub(r"[\x00-\x1f\x7f]", " ", f_res.file_path)
+        for finding in f_res.findings:
+            key = (safe_path, finding.line_number)
+            if key not in seen:
+                seen.add(key)
+                rows.append({"file_path": safe_path, "line": finding.line_number or "?"})
     if suffix == ".json":
         destination.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
-        return True, f"Table saved to '{destination}'."
+        return True, f"Findings list saved to '{destination}'."
     if suffix in {".md", ".txt"}:
-        def clean(value: object) -> str:
-            return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
-        lines = ["| " + " | ".join(fieldnames) + " |", "| " + " | ".join("---" for _ in fieldnames) + " |"]
-        lines.extend("| " + " | ".join(clean(row[key]) for key in fieldnames) + " |" for row in rows)
-        destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return True, f"Table saved to '{destination}'."
+        lines = [f"{row['file_path']} | line {row['line']}" for row in rows]
+        destination.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        return True, f"Findings list saved to '{destination}'."
     with destination.open("w", encoding="utf-8-sig", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer = csv.DictWriter(fh, fieldnames=["file_path", "line"])
         writer.writeheader()
         for row in rows:
             writer.writerow({key: _sanitize_csv_cell(value) for key, value in row.items()})
 
-    return True, f"Findings and frozen items table saved to '{destination}'."
+    return True, f"Findings list saved to '{destination}'."

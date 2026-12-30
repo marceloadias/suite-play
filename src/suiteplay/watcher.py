@@ -144,6 +144,17 @@ class WatchManager:
         self.stop_file.unlink(missing_ok=True)
         scanner = SkillScanner(rule_store=self.store, config=ScanConfig(auto_freeze_suspicious=freeze))
         service = WatchService(scanner, paths)
+        def rule_signature() -> tuple[tuple[int, int], ...]:
+            values: list[tuple[int, int]] = []
+            for path in (self.store.custom_rules_file, self.store.exceptions_file):
+                try:
+                    stat = path.stat()
+                    values.append((stat.st_mtime_ns, stat.st_size))
+                except OSError:
+                    values.append((0, 0))
+            return tuple(values)
+
+        rules_at = rule_signature()
         pid = os.getpid()
         self.pid_file.write_text(json.dumps({"pid": pid}), encoding="utf-8")
         heartbeat_stop = threading.Event()
@@ -194,6 +205,11 @@ class WatchManager:
                 if updated_paths != service.paths:
                     service.paths = updated_paths
                     service.prime()
+                current_rules = rule_signature()
+                if current_rules != rules_at:
+                    service.scanner = SkillScanner(rule_store=self.store, config=ScanConfig(auto_freeze_suspicious=freeze))
+                    rules_at = current_rules
+                    self.event("rules_reloaded")
                 results = service.poll()
                 if results:
                     self.event("count", examined=service.total_examined, alerts=service.total_alerted)

@@ -89,7 +89,7 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
 
     def rules() -> None:
         console.print(
-            "1. Listar regras\n2. Importar lista de bloqueio\n3. Adicionar domínio suspeito\n"
+            "1. Listar regras\n2. Importar lista de bloqueio\n3. Adicionar domínio ou URL suspeita\n"
             "4. Listar exceções\n5. Permitir domínio ou URL\n6. Remover exceção\n0. Voltar"
         )
         choice = ask("Escolha: ").strip()
@@ -100,10 +100,9 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
             if source:
                 main(prefix + ["rules", "import", source])
         elif choice == "3":
-            rule_id = ask("Código da regra: ").strip()
-            domain = ask("Domínio: ").strip()
-            if rule_id and domain:
-                main(prefix + ["rules", "add", "--id", rule_id, "--pattern", domain])
+            indicator = ask("Domain or URL: ").strip()
+            if indicator:
+                main(prefix + ["blacklist", "add", indicator])
         elif choice == "4":
             main(prefix + ["exceptions", "list"])
         elif choice == "5":
@@ -128,6 +127,25 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
             if freeze_id and yes(f"Restaurar {freeze_id} ao caminho original? [y/N] "):
                 main(prefix + ["freezer", "thaw", freeze_id])
 
+    def blacklist() -> None:
+        console.print("1. List\n2. Add domain or URL\n3. Remove\n4. Check file or directory\n"
+                      "5. Import link list\n0. Back")
+        choice = ask("Choose: ").strip()
+        if choice == "1":
+            main(prefix + ["blacklist", "list"])
+        elif choice in {"2", "3"}:
+            indicator = ask("Domain, URL or ID: ").strip()
+            if indicator:
+                main(prefix + ["blacklist", "add" if choice == "2" else "remove", indicator])
+        elif choice == "4":
+            path = ask("File or directory: ").strip().strip('"')
+            if path:
+                main(prefix + ["blacklist", "check", path])
+        elif choice == "5":
+            path = ask("CSV, JSON, MD, TXT or YAML file: ").strip().strip('"')
+            if path:
+                main(prefix + ["blacklist", "import", path])
+
     def watch() -> None:
         console.print("1. Status\n2. Run watcher in this terminal (audit only)\n3. Stop watcher\n"
                       "4. List directories\n5. Add directory\n6. Remove directory\n0. Back")
@@ -143,6 +161,7 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
     def help_text() -> None:
         console.print("/scan       Varrer o SO ou, após o baseline, um arquivo/pasta")
         console.print("/rules      Administrar lista de bloqueio e exceções; visualizar regras nativas")
+        console.print("/blacklist  Adicionar, listar ou remover domínios e URLs suspeitos")
         console.print("/freezer    Listar ou restaurar itens congelados")
         console.print("/report     Salvar a tabela da última varredura")
         console.print("/watch      Configurar monitoramento automático")
@@ -172,6 +191,8 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
                     last_report = report
             elif command in {"/rules", "/regras", "rules", "regras"}:
                 rules()
+            elif command in {"/blacklist", "blacklist"}:
+                blacklist()
             elif command in {"/freezer", "/geladeira", "freezer", "geladeira"}:
                 freezer()
             elif command in {"/watch", "watch"}:

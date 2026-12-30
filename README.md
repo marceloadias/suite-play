@@ -8,7 +8,7 @@ Os créditos de autoria do código e da concepção do projeto pertencem a Marce
 O **Suite Play** ([suiteplay.app](https://suiteplay.app)) é um scanner heurístico e suíte de proteção **100% local, offline e open source** desenvolvido em Python 3 para analisar arquivos de *skills* de agentes de IA (`SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, etc.), prompts e documentos `.MD` / instruções (`.md`, `.txt`, `.yaml`, `.yml`, `.json`, `.py`, `.js`, `.ts`) em busca de **links suspeitos**, **exfiltração de credenciais**, **ofuscação invisível** e **padrões de prompt injection**.
 
 Funciona nativamente em **Windows, Linux e macOS**, oferecendo:
-1. **Menu principal de texto** — iniciado com `suiteplay`, usa comandos digitados como `/scan`, `/rules`, `/freezer`, `/watch` e `/report`, sem botões;
+1. **Menu principal de texto** — iniciado com `suiteplay`, usa comandos digitados como `/scan`, `/blacklist`, `/rules`, `/freezer`, `/watch` e `/report`, sem botões;
 2. **Comandos diretos de CLI** — `suiteplay scan`, `suiteplay freezer` e `suiteplay rules` para automação, com progresso e tabelas no terminal;
 3. **TUI opcional** — o painel Textual anterior permanece acessível somente por `suiteplay ui`.
 
@@ -109,7 +109,7 @@ Inicie o **Suite Play** em um terminal e digite o comando desejado:
 suiteplay
 ```
 
-Os comandos padrão do menu são `/scan`, `/rules`, `/freezer`, `/watch`, `/report`, `/help` e `/exit`. Os nomes anteriores em português continuam como aliases. O menu pede confirmação antes de iniciar uma varredura, e a opção de congelamento precisa ser escolhida explicitamente nele. A verificação individual continua bloqueada até o baseline completo do SO.
+Os comandos padrão do menu são `/scan`, `/blacklist`, `/rules`, `/freezer`, `/watch`, `/report`, `/help` e `/exit`. Os nomes anteriores em português continuam como aliases. O menu pede confirmação antes de iniciar uma varredura, e a opção de congelamento precisa ser escolhida explicitamente nele. A verificação individual continua bloqueada até o baseline completo do SO.
 
 O menu usa texto simples quando a saída é redirecionada ou o terminal não oferece cores. Para alimentar comandos por pipe, execute `suiteplay menu`; `suiteplay` sem argumentos mostra a ajuda se não houver entrada interativa. A TUI anterior continua disponível por `suiteplay ui` como opção secundária.
 
@@ -134,6 +134,21 @@ suiteplay watch stop
 ```
 
 `watch run` permanece ativo nesse terminal até `Ctrl+C` ou `suiteplay watch stop` em outro terminal. Ao iniciar, audita os arquivos já presentes nas pastas observadas, sem movê-los; depois analisa novos arquivos ou alterações sem pedido individual. O monitor espera o arquivo parar de mudar antes de analisá-lo. Por padrão, ele apenas audita. Use `suiteplay watch run --freeze` somente se quiser permitir a Geladeira automática para arquivos novos ou alterados, com as proteções de pastas vitais do SO. O log local fica no diretório de dados do Suite Play como `watch-events.jsonl`: registra contagens e somente itens encontrados, sem listar arquivos limpos. A monitoração cobre os formatos de texto suportados pelo scanner e arquivos extraídos em pastas observadas; instaladores binários e arquivos ZIP fechados não são analisados como skills. O processo precisa ser iniciado novamente após reiniciar o computador. O Suite Play não cria inicialização automática do sistema operacional.
+
+### Lista negra de domínios e URLs
+
+No menu, use `/blacklist` para listar, adicionar, remover ou conferir um arquivo. Os comandos diretos em inglês são:
+
+```powershell
+suiteplay blacklist add example.invalid
+suiteplay blacklist add https://example.invalid/suspicious-path
+suiteplay blacklist import ./links_suspeitos.txt
+suiteplay blacklist list
+suiteplay blacklist check ./SKILL.md
+suiteplay blacklist remove example.invalid
+```
+
+O Suite Play salva os indicadores localmente e os inclui nas próximas varreduras. O monitor em execução recarrega a lista quando ela muda; para conferir um arquivo que não foi alterado, use `blacklist check`. Após o baseline, `blacklist check` retorna código **1** se encontrar um indicador, **0** se não encontrar e **2** em caso de erro ou bloqueio pelo baseline. Isso permite que um CLI de IA impeça a instalação de uma skill antes de usá-la. A lista negra gera alertas heurísticos nos arquivos analisados; não altera o DNS ou o tráfego de rede, e um link isolado não provoca congelamento automático.
 
 ### 2. Modo Linha de Comando (CLI com Carregador Animado)
 

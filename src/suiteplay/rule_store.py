@@ -254,8 +254,8 @@ def compile_rule_pattern(rule: RuleDefinition) -> re.Pattern[str]:
         escaped = re.escape(cleaned)
         expr = rf"https?://(?:[\w.-]+\.)?{escaped}(?::\d{{1,5}})?(?:/[^\s\"')>\]]*)?"
     elif rule.entry_type == "url":
-        escaped = re.escape(raw)
-        expr = rf"{escaped}[^\s\"')>\]]*"
+        escaped = re.escape(raw[:-1]) + r"/?" if raw.endswith("/") and raw.count("/") == 3 else re.escape(raw)
+        expr = rf"{escaped}(?=$|[\s\"')>\],;.!?])"
     elif rule.entry_type == "literal":
         expr = re.escape(raw)
     else:

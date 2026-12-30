@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import json
 import os
 import signal
@@ -55,7 +56,7 @@ from suiteplay.models import (
 from suiteplay.paths import build_paypal_donation_url, get_system_scan_roots
 from suiteplay.reporter import export_infected_summary_table, export_report_csv, export_report_json
 from suiteplay.freezer import FreezerVault
-from suiteplay.rule_store import PLUGIN_CONSENT_TOKEN, RuleStore
+from suiteplay.rule_store import PLUGIN_CONSENT_TOKEN, RuleStore, normalize_link_exception
 from suiteplay.scanner import SkillScanner, format_audit_progress_line
 
 console = Console(highlight=False, soft_wrap=True)
@@ -872,6 +873,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Token explícito obrigatório ao usar --enable-plugins ({PLUGIN_CONSENT_TOKEN}).",
     )
 
+    blacklist_parser = subparsers.add_parser("blacklist", help="Administra e verifica links ou domínios bloqueados.")
+    blacklist_sub = blacklist_parser.add_subparsers(dest="blacklist_action", required=True)
+    blacklist_sub.add_parser("list", help="Lista domínios e URLs cadastrados.")
+    blacklist_sub.add_parser("add", help="Adiciona um domínio ou URL HTTP(S).").add_argument("indicator")
+    blacklist_sub.add_parser("remove", help="Remove pelo ID, domínio ou URL.").add_argument("indicator")
+    blacklist_sub.add_parser("check", help="Retorna código 1 se um arquivo/pasta contiver item da lista.").add_argument("path")
+    blacklist_sub.add_parser("import", help="Importa links e domínios de CSV, JSON, MD, TXT ou YAML.").add_argument("file")
+
     freezer_parser = subparsers.add_parser("freezer", help="Lista ou restaura itens da Geladeira local.")
     freezer_sub = freezer_parser.add_subparsers(dest="freezer_action", required=True)
     freezer_sub.add_parser("list", help="Lista itens congelados.")
@@ -959,6 +968,78 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def cmd_blacklist(args: argparse.Namespace) -> int:
+    store = RuleStore(data_dir=Path(args.data_dir) if args.data_dir else None)
+    rules = [rule for rule in store.get_all_rules() if not rule.is_builtin and rule.category == Category.SUSPICIOUS_LINKS]
+    if args.blacklist_action == "list":
+        table = Table(title="Blacklist local")
+        for column in ("ID", "Type", "Indicator", "Enabled"):
+            table.add_column(column)
+        for rule in rules:
+            table.add_row(rule.id, rule.entry_type, rich_escape(rule.pattern), "yes" if rule.enabled else "no")
+        console.print(table)
+        return 0
+
+    if args.blacklist_action == "import":
+        added, skipped, messages = store.import_rules_from_file(Path(args.file).expanduser())
+        for message in messages:
+            console.print(rich_escape(message))
+        console.print(f"Imported {added}; skipped {skipped}.")
+        return 0 if added > 0 or skipped == 0 else 2
+
+    if args.blacklist_action == "add":
+        kind = "url" if "://" in args.indicator else "domain"
+        normalized = normalize_link_exception(kind, args.indicator)
+        if normalized is None:
+            console.print("[red]Use a valid domain or HTTP(S) URL without wildcards.[/red]")
+            return 2
+        for rule in rules:
+            if rule.entry_type == kind and rule.pattern == normalized:
+                console.print(f"Already listed as {rule.id}.")
+                return 0
+        digest = hashlib.sha256(f"{kind}:{normalized}".encode("utf-8")).hexdigest()[:12].upper()
+        rule = RuleDefinition(
+            id=f"USR-LNK-{digest}", name=f"Blocked {kind}",
+            description="Listed locally as a suspicious link indicator.",
+            severity=Severity.MEDIUM, category=Category.SUSPICIOUS_LINKS,
+            guidance="Review the link and its context before using this file.",
+            pattern=normalized, entry_type=kind, source="Local blacklist", is_builtin=False,
+        )
+        ok, message = store.add_or_update_custom_rule(rule)
+        console.print(rich_escape(message))
+        return 0 if ok else 2
+
+    if args.blacklist_action == "remove":
+        selected = next((rule for rule in rules if rule.id == args.indicator), None)
+        if selected is None:
+            kind = "url" if "://" in args.indicator else "domain"
+            normalized = normalize_link_exception(kind, args.indicator)
+            selected = next((rule for rule in rules if rule.entry_type == kind and rule.pattern == normalized), None)
+        if selected is None:
+            console.print("[yellow]Indicator not found in the local blacklist.[/yellow]")
+            return 2
+        ok, message = store.remove_custom_rule(selected.id)
+        console.print(rich_escape(message))
+        return 0 if ok else 2
+
+    if not store.is_full_os_baseline_completed()[0]:
+        console.print("[yellow]Complete `suiteplay scan --full-system` before checking individual files.[/yellow]")
+        return 2
+    target = Path(args.path).expanduser()
+    if target.is_symlink() or not target.exists():
+        console.print("[red]Target does not exist or is a symbolic link.[/red]")
+        return 2
+    active_ids = {rule.id for rule in rules if rule.enabled}
+    report = SkillScanner(rule_store=store, config=ScanConfig(auto_freeze_suspicious=False)).scan_targets([target])
+    matches = [(item, finding) for item in report.files_with_alerts for finding in item.findings
+               if finding.rule_id in active_ids]
+    for item, finding in matches:
+        console.print(f"[bold red]BLOCKED[/bold red] {rich_escape(item.file_path)}:{finding.line_number or '-'} "
+                      f"({rich_escape(finding.rule_id)})")
+    console.print(f"Checked {report.total_examined_count} file(s); {len(matches)} blacklist match(es).")
+    return 1 if matches else 0
+
+
 def cmd_watch(args: argparse.Namespace) -> int:
     from suiteplay.watcher import WatchManager
 
@@ -1023,6 +1104,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "scan":
         return cmd_scan(args)
+
+    if args.command == "blacklist":
+        return cmd_blacklist(args)
 
     if args.command == "watch":
         return cmd_watch(args)

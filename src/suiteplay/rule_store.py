@@ -26,7 +26,7 @@ from suiteplay.builtin_rules import get_builtin_rules
 from suiteplay.models import Category, RuleDefinition, Severity
 from suiteplay.paths import get_user_data_dir
 
-PLUGIN_CONSENT_TOKEN = "ACEITO_EXECUTAR_PLUGINS_LOCAIS"
+PLUGIN_CONSENT_TOKEN = "I_ACCEPT_LOCAL_PLUGIN_EXECUTION"
 
 _DOMAIN_CANDIDATE_RE = re.compile(
     r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,24}(?::\d{1,5})?$"

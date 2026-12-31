@@ -52,11 +52,11 @@ To install without MCP or test tools, replace `.[mcp,dev]` with `.`.
 From the repository root, use:
 
 ```powershell
-uv tool install --editable '.[mcp]'
+uv tool install --editable --force '.[mcp]'
 uv tool update-shell
 ```
 
-Open a new PowerShell, CMD, or agent terminal and run `suiteplay --version`. The editable installation uses this repository, so keep it in place. For a GitHub installation independent of a local checkout:
+Open a new PowerShell, CMD, or agent terminal and run `suiteplay --version` and `suiteplay scan --help`. Run the install command from the intended repository root: an editable global command follows that exact checkout, and `--force` replaces an older installation pointing elsewhere. `uv tool list` shows the installed source path. A bare `suiteplay` in a non-interactive agent terminal prints help; use a direct subcommand such as `suiteplay scan --list-devices`, or `suiteplay menu` in an interactive terminal. For a GitHub installation independent of a local checkout:
 
 ```powershell
 uv tool install 'suite-play[mcp] @ git+https://github.com/marceloadias/suite-play.git'
@@ -81,9 +81,15 @@ Run `suiteplay` in an interactive terminal. The menu accepts typed commands and 
 
 `suiteplay menu` also accepts commands from standard input. When `suiteplay` runs without an interactive terminal, it prints CLI help. Pressing Esc during a scan stops it without requiring a menu command. Progress lines show file names and percentages without an Esc label.
 
+## Update notices
+
+Interactive CLI sessions check the latest stable GitHub Release at most once every 24 hours and show a notice when its version exceeds the installed version. The check contacts only the Suite Play GitHub Releases API, has a two-second timeout, and never downloads or installs an update. Scanning files remains local. Use `suiteplay update check` to check immediately, including in a non-interactive terminal; `/update` does the same in the text menu. Set `SUITEPLAY_DISABLE_UPDATE_CHECK=1` to disable automatic checks. MCP stdio never performs the automatic check.
+
+Publishing a commit to GitHub is not enough to trigger notices. Update the version in `pyproject.toml` and `src/suiteplay/__init__.py`, create a version tag, and publish a stable GitHub Release for that tag. For a GitHub-installed uv tool, run `uv tool upgrade suite-play` after the notice. For an editable installation, update the source checkout and rerun `uv tool install --editable --force '.[mcp]'` from that checkout. The installed application does not update itself.
+
 ## Direct CLI commands
 
-Complete one full system scan before scanning individual files or folders. A cancelled full scan does not unlock individual scans. You can audit without moving files by using `--no-freeze`.
+Complete one full system scan before scanning individual files or folders. A cancelled full scan does not unlock individual scans. You can audit without changing files by using `--no-freeze`.
 
 ```text
 suiteplay scan --full-system --no-freeze
@@ -97,6 +103,7 @@ suiteplay scan ./my-skills --json report.json --csv report.csv
 suiteplay scan ./my-skills --severity high --fail-on-alerts
 suiteplay scan ./my-skills --no-recursive --max-size-mb 5 --max-depth 8
 suiteplay scan ./my-skills --no-freeze
+suiteplay scan ./my-skills --no-prompt-injection
 suiteplay freezer list
 suiteplay freezer thaw
 suiteplay freezer thaw FRZ-ID
@@ -113,7 +120,9 @@ Full system scans process detected devices one at a time. The device panel shows
 
 Stored API keys, tokens, and credentials alone do not produce an infection alert. The scanner looks for suspicious instructions, execution, or outbound transfer behavior. Alerts remain heuristic indicators for review.
 
-The scanner normally freezes a user file only when its heuristic finds a sufficient combination of signals. A link match alone does not trigger automatic freezing. Built in guards prevent freezing operating system files and Suite Play files.
+Prompt injection checks are enabled by default. Use `--no-prompt-injection` for one CLI scan, choose **2. Skip** in the text menu after selecting devices or a path, or uncheck **Scan Prompt Injection** in the TUI before starting. The MCP scan tools accept `scan_prompt_injection=false`. Other detection categories, including blacklist links, remain active.
+
+With automatic freezing enabled, one match from the local blacklist is enough to rename the same file to `.null` (for example, `send.py` becomes `send.py.null`). Its bytes are unchanged and no copy of that file is created. The Freezer stores only its original path, new path, and SHA-256 metadata for later restoration. Other heuristic findings still require a sufficient combination of signals and retain the existing copy-based Freezer behavior. Protected operating system and Suite Play files are never changed. `--no-freeze`, `blacklist check`, and MCP scans remain audit-only. Changing the extension prevents later execution through the old path; it does not stop a running process, prevent a program from opening `.null`, or block network access by itself.
 
 ## Restore a frozen file
 
@@ -142,7 +151,7 @@ Replace `FRZ-ID` with the actual ID shown by `freezer list`. `--to` restores to 
 
 ### What happens to the file
 
-- On freezing, Suite Play copies the file to its local freezer with an inert `.frozen` extension. It checks the copy against the original SHA-256 hash, saves the freezer record, and then removes the original file from its previous path. The contents are not encrypted.
+- For a blacklist match, Suite Play renames the original file to `.null` without copying or changing its contents. The Freezer index records its path and hash for restoration. For other heuristic findings, Suite Play copies the file to its local freezer with an inert `.frozen` extension, verifies SHA-256, and removes the original. The contents are not encrypted.
 - On restoration, Suite Play checks the frozen copy's SHA-256 hash, copies it to the selected path, checks the restored copy, and reapplies the recorded file permissions when available. It marks the record as restored and removes the frozen copy after saving the updated record.
 - If the frozen copy is missing or its hash has changed, restoration is blocked. If the destination already exists, it is left untouched. A failed restoration leaves the frozen item available for another attempt, except when an error occurs after the restored copy has already been created; read the displayed path and message before retrying.
 - Restoring a file does not change the detection rules or add an exception. If you scan the same file again with freezing enabled and it still triggers the heuristic, it may be frozen again. Use `suiteplay scan PATH --no-freeze` to audit it without moving it.

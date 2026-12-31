@@ -59,6 +59,10 @@ def test_mcp_service_baseline_and_audit_only(tmp_path: Path, monkeypatch: pytest
     assert "matched_text" not in alerts["items"][0]["findings"][0]
     assert service.scan_alerts(target_id, limit=51)["ok"] is False
 
+    without_prompt_id = service.start_target_scan(str(suspect), scan_prompt_injection=False)["scan_id"]
+    assert _wait_for_scan(service, without_prompt_id)["state"] == "completed"
+    assert service.scan_alerts(without_prompt_id)["total"] == 0
+
 
 def test_mcp_tools_and_stdio_wire(tmp_path: Path) -> None:
     async def run() -> None:

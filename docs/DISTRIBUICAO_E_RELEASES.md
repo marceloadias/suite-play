@@ -60,4 +60,6 @@ Signing and notarization may be needed for distribution on some platforms. Follo
 4. Create a GitHub Release for that tag and attach the Windows, Linux, and macOS archives plus `SHA256SUMS.txt`.
 5. Make the release artifacts and checksums available through **suiteplay.app**, preferably with direct links to the official GitHub Release.
 
+CLI update notices compare the installed version with the latest published stable GitHub Release. Pushing code or a tag alone does not produce an in-app notice. After publishing, verify with `suiteplay update check` on a machine running the previous version. The notice does not install the release.
+
 Do not state that signing or a clean local antivirus scan guarantees acceptance on every user's device. Give users the checksum and a way to install from readable Python source if they prefer.

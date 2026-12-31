@@ -1,8 +1,9 @@
 """Geladeira de Itens Congelados (FreezerVault) do Suite Play (suiteplay.app).
 
 Quando o scanner identifica um arquivo suspeito ou com indício de mau uso:
-1. Copia o arquivo para o cofre local isolado (`geladeira/`) com extensão
-   inerte `.frozen`, valida SHA-256, registra o índice e então remove o original.
+1. Para indicadores da lista negra, renomeia o próprio arquivo para `.null`,
+   sem copiar ou alterar seu conteúdo. Para outras ameaças heurísticas, copia
+   o arquivo para `geladeira/` como `.frozen` antes de remover o original.
 2. Registra metadados completos (caminho original, data/hora, hash SHA-256, regras acionadas e motivo)
    em `freezer_index.json` para que nada seja perdido e o usuário possa revisar ou DESCONGELAR
    (restaurar ao local original) caso conclua que era um falso positivo.
@@ -43,6 +44,9 @@ class FrozenEntry:
     rules_triggered: List[str] = field(default_factory=list)
     reason: str = "Preventively frozen: suspicious activity indicator detected."
     status: str = "CONGELADO"  # "CONGELADO" | "DESCONGELADO"
+    neutralized_sha256: str = ""
+    neutralized_path: str = ""
+    storage_mode: str = "copy"
 
     def to_dict(self) -> Dict[str, object]:
         return asdict(self)
@@ -64,6 +68,9 @@ class FrozenEntry:
                 raw.get("reason", "Preventively frozen: suspicious activity indicator detected.")
             ),
             status=str(raw.get("status", "CONGELADO")),
+            neutralized_sha256=str(raw.get("neutralized_sha256", "")),
+            neutralized_path=str(raw.get("neutralized_path", "")),
+            storage_mode=str(raw.get("storage_mode", "copy")),
         )
 
 
@@ -189,8 +196,13 @@ class FreezerVault:
         injection_count: int,
         infection_count: int,
         rules_triggered: List[str],
+        nullify_blacklist: bool = False,
     ) -> Tuple[bool, str, Optional[FrozenEntry]]:
-        """Congela um arquivo suspeito com cópia verificada antes de remover o original."""
+        """Congela um arquivo com cópia verificada antes de remover o caminho original."""
+        if nullify_blacklist:
+            return self._freeze_blacklist_without_copy(
+                target_path, injection_count, infection_count, rules_triggered,
+            )
         if target_path.is_symlink():
             return False, "Symbolic link was not moved for safety.", None
         if not target_path.exists() or not target_path.is_file():
@@ -260,11 +272,78 @@ class FreezerVault:
         except OSError as exc:
             return False, f"Copy registered, but original was not removed ({exc}).", None
 
-        msg = (
-            f"FROZEN [{freeze_id}]: Suspicious item '{resolved.name}' was moved to the freezer "
-            "because suspicious activity was detected."
-        )
+        msg = f"FROZEN [{freeze_id}]: Suspicious item '{resolved.name}' was moved to the freezer."
         return True, msg, entry
+
+    def _freeze_blacklist_without_copy(
+        self, target_path: Path, injection_count: int, infection_count: int,
+        rules_triggered: List[str],
+    ) -> Tuple[bool, str, Optional[FrozenEntry]]:
+        if target_path.is_symlink() or not target_path.is_file():
+            return False, "File is missing or is a symbolic link.", None
+        protected, reason = self.is_os_or_self_protected(target_path)
+        if protected:
+            return False, f"Protected file was not changed ({reason}).", None
+        try:
+            resolved = target_path.resolve()
+            original_stat = resolved.stat()
+            if original_stat.st_nlink > 1:
+                return False, "File with multiple hard links was not changed.", None
+            sha256 = self._compute_sha256(resolved)
+            entries = self.load_entries(strict=True)
+        except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+            return False, f"Could not prepare .null rename ({exc}).", None
+        freeze_id = f"FRZ-{uuid.uuid4().hex.upper()}"
+        null_path = resolved.with_name(resolved.name + ".null")
+        if null_path.exists() or null_path.is_symlink():
+            null_path = resolved.with_name(f"{resolved.name}.{freeze_id}.null")
+        entry = FrozenEntry(
+            freeze_id=freeze_id, original_path=str(resolved), frozen_filename="",
+            frozen_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            sha256=sha256, size_bytes=original_stat.st_size, original_mode=stat.S_IMODE(original_stat.st_mode),
+            injection_count=injection_count, infection_count=infection_count,
+            rules_triggered=sorted(set(rules_triggered)),
+            reason="Blacklisted address: file renamed to .null without a copy.",
+            neutralized_sha256=sha256,
+            neutralized_path=str(null_path), storage_mode="renamed_null",
+        )
+        entries.append(entry)
+        try:
+            self._save_entries(entries)
+            latest = resolved.stat()
+            if (latest.st_dev, latest.st_ino, latest.st_size, latest.st_mtime_ns) != (
+                original_stat.st_dev, original_stat.st_ino, original_stat.st_size, original_stat.st_mtime_ns
+            ) or self._compute_sha256(resolved) != sha256:
+                return False, "Original changed before .null rename; no copy was created.", None
+            if null_path.exists() or null_path.is_symlink():
+                return False, ".null destination appeared during freezing; original was preserved.", None
+            resolved.rename(null_path)
+            return True, f"FROZEN [{freeze_id}]: renamed to '{null_path.name}' without a copy.", entry
+        except OSError as exc:
+            return False, f"Could not finish .null rename ({exc}); inspect '{null_path}'.", None
+
+    def _thaw_renamed_null(
+        self, entry: FrozenEntry, entries: List[FrozenEntry], custom_restore_path: Optional[Path],
+    ) -> Tuple[bool, str]:
+        null_path = Path(entry.neutralized_path)
+        original = Path(entry.original_path)
+        destination = (custom_restore_path or original).expanduser()
+        if (null_path.parent != original.parent or not null_path.name.startswith(original.name + ".")
+                or null_path.suffix != ".null" or null_path.is_symlink() or not null_path.is_file()):
+            return False, "Recorded .null file is missing or invalid."
+        if destination.exists() or destination.is_symlink():
+            return False, f"Restore destination already exists: '{destination}'."
+        try:
+            if self._compute_sha256(null_path) != entry.neutralized_sha256:
+                return False, ".null file changed since freezing; restoration blocked."
+            null_path.rename(destination)
+            if entry.original_mode:
+                os.chmod(destination, entry.original_mode)
+            entry.status = "DESCONGELADO"
+            self._save_entries(entries)
+            return True, f"Restored original file to '{destination}'."
+        except OSError as exc:
+            return False, f"Could not restore .null file ({exc})."
 
     def thaw_file(self, freeze_id: str, custom_restore_path: Optional[Path] = None) -> Tuple[bool, str]:
         """Descongela um arquivo da Geladeira restaurando-o ao local original (ex.: após revisão de falso positivo)."""
@@ -275,6 +354,9 @@ class FreezerVault:
         )
         if target_entry is None:
             return False, f"Frozen item '{freeze_id}' not found in the active freezer."
+
+        if target_entry.storage_mode == "renamed_null":
+            return self._thaw_renamed_null(target_entry, entries, custom_restore_path)
 
         frozen_file = self.freezer_dir / target_entry.frozen_filename
         if frozen_file.parent != self.freezer_dir or frozen_file.is_symlink():
@@ -288,7 +370,24 @@ class FreezerVault:
             return False, f"Could not verify SHA-256 ({exc})."
 
         restore_dest = (custom_restore_path or Path(target_entry.original_path)).expanduser()
-        if restore_dest.exists() or restore_dest.is_symlink():
+        null_path = Path(target_entry.neutralized_path) if target_entry.neutralized_path else None
+        if null_path is not None:
+            original = Path(target_entry.original_path)
+            if (null_path.parent != original.parent or not null_path.name.startswith(original.name + ".")
+                    or null_path.suffix != ".null" or null_path.is_symlink()):
+                return False, "Invalid .null path in freezer entry."
+            if null_path.exists() and self._compute_sha256(null_path) != target_entry.neutralized_sha256:
+                if custom_restore_path is None:
+                    return False, ".null file changed since freezing; use --to to restore to another path."
+        restoring_neutralized_original = bool(
+            target_entry.neutralized_sha256 and null_path is None and custom_restore_path is None
+        )
+        if restoring_neutralized_original:
+            if restore_dest.is_symlink() or not restore_dest.is_file():
+                return False, "Neutralized file is missing or has become a symbolic link."
+            if self._compute_sha256(restore_dest) != target_entry.neutralized_sha256:
+                return False, "Neutralized file changed since freezing; restoration blocked. Use --to for another path."
+        elif restore_dest.exists() or restore_dest.is_symlink():
             return (
                 False,
                 f"File already exists at '{restore_dest}'. Remove it or choose another destination before restoring.",
@@ -296,13 +395,20 @@ class FreezerVault:
 
         try:
             restore_dest.parent.mkdir(parents=True, exist_ok=True)
-            with frozen_file.open("rb") as source, restore_dest.open("xb") as destination:
+            write_dest = (restore_dest.with_name(f".{restore_dest.name}.{freeze_id}.tmp")
+                          if restoring_neutralized_original else restore_dest)
+            with frozen_file.open("rb") as source, write_dest.open("xb") as destination:
                 shutil.copyfileobj(source, destination)
-            if self._compute_sha256(restore_dest) != target_entry.sha256:
-                restore_dest.unlink(missing_ok=True)
+            if self._compute_sha256(write_dest) != target_entry.sha256:
+                write_dest.unlink(missing_ok=True)
                 return False, "SHA-256 mismatch after restoration; frozen item preserved."
             if target_entry.original_mode:
-                os.chmod(restore_dest, target_entry.original_mode)
+                os.chmod(write_dest, target_entry.original_mode)
+            if restoring_neutralized_original:
+                if self._compute_sha256(restore_dest) != target_entry.neutralized_sha256:
+                    write_dest.unlink(missing_ok=True)
+                    return False, "Neutralized file changed during restoration; original backup preserved."
+                os.replace(write_dest, restore_dest)
         except OSError as exc:
             return False, f"Could not restore item '{freeze_id}': {exc}"
 
@@ -311,6 +417,12 @@ class FreezerVault:
             self._save_entries(entries)
         except OSError as exc:
             return False, f"File restored to '{restore_dest}', but index was not updated ({exc})."
+        if null_path is not None and null_path.is_file() and not null_path.is_symlink():
+            try:
+                if self._compute_sha256(null_path) == target_entry.neutralized_sha256:
+                    null_path.unlink()
+            except OSError:
+                pass
         try:
             frozen_file.chmod(stat.S_IREAD | stat.S_IWRITE)
             frozen_file.unlink()

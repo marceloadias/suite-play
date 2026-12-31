@@ -93,12 +93,21 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
                 console.print("Enter a path.")
                 return None
             targets = [target]
+        console.print("Prompt injection analysis: 1. Scan (default)\n2. Skip")
+        injection_choice = ask("Choose [1/2]: ").strip() or "1"
+        if injection_choice not in {"1", "2"}:
+            console.print("Choose 1 or 2.")
+            return None
         if not yes("Start scan? [y/N] "):
             return None
-        freeze = yes("Automatically freeze suspicious files? [y/N] ")
+        freeze = ask("Automatically freeze suspicious files? [Y/n] ").strip().lower() not in {
+            "n", "no", "não", "nao",
+        }
         argv = prefix + ["scan", *targets]
         if not freeze:
             argv.append("--no-freeze")
+        if injection_choice == "2":
+            argv.append("--no-prompt-injection")
         captured: list[ScanReport] = []
         cmd_scan(parser.parse_args(argv), report_callback=captured.append, prompt_save_table=False)
         if not captured:
@@ -188,6 +197,7 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
         console.print("/freezer    List or restore frozen items")
         console.print("/report     Save file paths and line numbers from the latest scan")
         console.print("/watch      Configure continuous monitoring")
+        console.print("/update     Check GitHub Releases for a newer version")
         console.print("/sponsor    Show the GitHub Sponsors link")
         console.print("/help       Show these commands")
         console.print("/cls        Clear the terminal")
@@ -223,6 +233,8 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
                 freezer()
             elif command in {"/watch", "watch"}:
                 watch()
+            elif command in {"/update", "update"}:
+                main(prefix + ["update", "check"])
             elif command in {"/sponsor", "sponsor"}:
                 console.print(f"GitHub Sponsors: {__sponsor_url__}")
             elif command in {"/report", "/relatorio", "report", "relatorio"}:

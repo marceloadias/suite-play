@@ -70,6 +70,26 @@ from suiteplay.terminal_dashboard import DiffScreen
 console = Console(highlight=False, soft_wrap=True)
 
 
+def _show_update_status(data_dir: Path | None, *, manual: bool) -> int:
+    from suiteplay.update_check import RELEASES_PAGE, check_for_update
+
+    status = check_for_update(data_dir, force=manual)
+    if status.state == "available":
+        console.print(
+            f"[yellow]Suite Play {rich_escape(status.latest_version)} is available "
+            f"(installed: {rich_escape(status.current_version)}).[/yellow]"
+        )
+        console.print(f"Release: {RELEASES_PAGE}")
+        console.print("Editable install: update the checkout, then run `uv tool install --editable --force '.[mcp]'` there.")
+        console.print("GitHub uv tool install: run `uv tool upgrade suite-play`.")
+    elif manual:
+        if status.state == "current":
+            console.print(f"Suite Play {status.current_version} is up to date with the latest stable GitHub Release.")
+        else:
+            console.print(rich_escape(status.detail))
+    return 1 if manual and status.state == "error" else 0
+
+
 def _configure_windows_stdio() -> None:
     """Evita falha ao imprimir símbolos Unicode em pipes PowerShell com cp1252."""
     if sys.platform != "win32":
@@ -757,6 +777,7 @@ def cmd_scan(
         max_depth=max(40, args.max_depth) if full_system else max(0, args.max_depth),
         full_system_mode=full_system,
         auto_freeze_suspicious=not args.no_freeze,
+        scan_prompt_injection=not args.no_prompt_injection,
         enable_python_plugins=enable_plugins,
         plugin_confirmation_token=consent_token,
     )
@@ -1306,6 +1327,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("menu", help="Open the text command menu.")
     subparsers.add_parser("mcp", help="Start the local MCP server over stdio (audit only).")
+    update_parser = subparsers.add_parser("update", help="Check GitHub Releases for a newer version (no installation).")
+    update_parser.add_subparsers(dest="update_action", required=True).add_parser(
+        "check", help="Check for a newer stable GitHub Release now."
+    )
 
     watch_parser = subparsers.add_parser("watch", help="Automatically monitor new files in downloads and skills directories.")
     watch_sub = watch_parser.add_subparsers(dest="watch_action", required=True)
@@ -1371,7 +1396,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument("--json", help="Export a local JSON report.")
     scan_parser.add_argument("--csv", help="Export a local CSV report.")
     scan_parser.add_argument("--save-table", help="Save a simple findings list (file path and line) as CSV, JSON, Markdown, or TXT.")
-    scan_parser.add_argument("--no-freeze", action="store_true", help="Audit only; do not move suspicious files.")
+    scan_parser.add_argument("--no-freeze", action="store_true", help="Audit only; do not neutralize or move suspicious files.")
+    scan_parser.add_argument("--no-prompt-injection", action="store_true", help="Skip prompt injection rules for this scan.")
     scan_parser.add_argument(
         "--fail-on-alerts",
         action="store_true",
@@ -1607,6 +1633,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     _configure_windows_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    update_data_dir = Path(args.data_dir) if args.data_dir else None
+    if args.command == "update":
+        return _show_update_status(update_data_dir, manual=True)
+    if (args.command != "mcp" and sys.stdout.isatty()
+            and os.environ.get("SUITEPLAY_DISABLE_UPDATE_CHECK") != "1"):
+        _show_update_status(update_data_dir, manual=False)
 
     if args.command in (None, "menu"):
         if args.command is None and not sys.stdin.isatty():

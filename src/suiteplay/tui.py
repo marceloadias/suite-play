@@ -349,6 +349,8 @@ class SuitePlayApp(App[None]):
                         yield Button("F6 Scan System", id="btn-full-system-scan", variant="warning")
                         yield Button("Stop Scan", id="btn-cancel-scan", variant="error", disabled=True)
                         yield Checkbox("Auto Freeze", value=True, id="chk-auto-freeze")
+                    with Horizontal(classes="row"):
+                        yield Checkbox("Scan Prompt Injection", value=True, id="chk-prompt-injection")
                     with Collapsible(title="Options and export", collapsed=True, id="scan-options"):
                         with Horizontal(classes="row"):
                             yield Checkbox("Subfolders", value=True, id="chk-subfolders")
@@ -699,6 +701,7 @@ class SuitePlayApp(App[None]):
             max_depth=max(40, max_depth) if full_system else max(0, max_depth),
             full_system_mode=full_system,
             auto_freeze_suspicious=self.query_one("#chk-auto-freeze", Checkbox).value,
+            scan_prompt_injection=self.query_one("#chk-prompt-injection", Checkbox).value,
             enable_python_plugins=False,
         )
 

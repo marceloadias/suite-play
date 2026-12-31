@@ -166,7 +166,7 @@ def test_menu_can_choose_one_of_several_devices(tmp_path: Path, monkeypatch) -> 
     (first / "one.md").write_text("Safe", encoding="utf-8")
     (second / "two.md").write_text("Safe", encoding="utf-8")
     monkeypatch.setattr("suiteplay.cli.get_system_scan_roots", lambda: [first, second])
-    answers = iter(["/scan", "1", "2", "y", "n", "n", "/exit"])
+    answers = iter(["/scan", "1", "2", "1", "y", "n", "n", "/exit"])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
     data = tmp_path / "data"
     progress = tmp_path / "progress.jsonl"

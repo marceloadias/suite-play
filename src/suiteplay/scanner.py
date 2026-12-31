@@ -176,6 +176,15 @@ class SkillScanner:
 
             self.rules = [r for r in get_builtin_rules() if r.enabled]
 
+        if not self.config.scan_prompt_injection:
+            self.rules = [r for r in self.rules if r.category != Category.PROMPT_INJECTION]
+
+        self._blacklist_rule_ids = {
+            r.id for r in self.rules
+            if r.category == Category.SUSPICIOUS_LINKS and not r.is_builtin
+            and r.entry_type in {"domain", "url"}
+        }
+
         self._singleline_rules: List[Tuple[RuleDefinition, re.Pattern[str]]] = []
         self._multiline_rules: List[Tuple[RuleDefinition, re.Pattern[str]]] = []
         for rule in self.rules:
@@ -570,9 +579,10 @@ class SkillScanner:
                 result.infection_count,
             )
 
-        # Se identificou ameaça/mau uso e o modo Geladeira estiver ativo, congela o item suspeito!
+        # A lista negra exige bloqueio mesmo com um único indicador.
+        blacklist_findings = [f for f in result.findings if f.rule_id in self._blacklist_rule_ids]
         if (
-            result.freeze_recommended
+            (result.freeze_recommended or blacklist_findings)
             and self.config.auto_freeze_suspicious
             and self.freezer_vault is not None
             and not (cancel_event and cancel_event.is_set())
@@ -582,6 +592,7 @@ class SkillScanner:
                 injection_count=result.injection_count,
                 infection_count=result.infection_count,
                 rules_triggered=[f.rule_id for f in result.findings],
+                nullify_blacklist=bool(blacklist_findings),
             )
             result.is_frozen = frozen_ok
             result.freeze_message = freeze_msg

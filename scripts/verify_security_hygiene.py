@@ -4,7 +4,8 @@
 
 Este script verifica automaticamente:
 1. Análise AST (Abstract Syntax Tree) de todo o pacote `src/suiteplay/`:
-   - Proíbe imports de rede no scanner (`socket`, `urllib.request`, `http.client`, `requests`, `httpx`, `aiohttp`).
+   - Proíbe imports de rede no scanner; somente `update_check.py` pode usar `urllib.request`
+     para consultar versões publicadas no GitHub.
    - Proíbe execução de comandos/processos (`subprocess`, `os.system`, `os.popen`, `ctypes`, `winreg`).
    - Proíbe chamadas dinâmicas inseguras (`eval()`, `exec()`, `compile()`).
 2. Auto-varredura completa (`Self-Scan`):
@@ -68,12 +69,14 @@ def audit_python_ast(py_file: Path) -> List[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name in FORBIDDEN_IMPORTS or alias.name.split(".")[0] in FORBIDDEN_IMPORTS:
+                is_update_api = py_file.name == "update_check.py" and alias.name == "urllib.request"
+                if not is_update_api and (alias.name in FORBIDDEN_IMPORTS or alias.name.split(".")[0] in FORBIDDEN_IMPORTS):
                     issues.append(f"{py_file.name}:{node.lineno} -> Forbidden import: '{alias.name}'")
 
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
-            if mod in FORBIDDEN_IMPORTS or mod.split(".")[0] in FORBIDDEN_IMPORTS:
+            is_update_api = py_file.name == "update_check.py" and mod == "urllib.request"
+            if not is_update_api and (mod in FORBIDDEN_IMPORTS or mod.split(".")[0] in FORBIDDEN_IMPORTS):
                 issues.append(f"{py_file.name}:{node.lineno} -> Forbidden import: 'from {mod}'")
 
         elif isinstance(node, ast.Call):

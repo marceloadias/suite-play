@@ -211,6 +211,7 @@ class ScanConfig:
     full_system_mode: bool = False
     separate_device_roots: Set[str] = field(default_factory=set)
     auto_freeze_suspicious: bool = False  # O núcleo isolado não altera arquivos sem opção explícita da interface
+    scan_prompt_injection: bool = True
     compact_clean_limit: int = 5000  # Limita retenção em RAM de arquivos limpos em varreduras gigantes do SO
     enable_python_plugins: bool = False
     plugin_confirmation_token: str = ""

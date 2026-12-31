@@ -28,6 +28,7 @@ class _ScanJob:
     scan_id: str
     full_system: bool
     targets: list[Path]
+    scan_prompt_injection: bool = True
     state: str = "running"
     discovered: int = 0
     processed: int = 0
@@ -86,11 +87,11 @@ class McpScanService:
             pass
         return {"ok": True, "items": list(items)}
 
-    def start_full_system_scan(self) -> dict[str, Any]:
+    def start_full_system_scan(self, scan_prompt_injection: bool = True) -> dict[str, Any]:
         """Inicia uma varredura dos arquivos elegíveis nas raízes detectadas do SO."""
-        return self._start(get_system_scan_roots(), full_system=True)
+        return self._start(get_system_scan_roots(), full_system=True, scan_prompt_injection=scan_prompt_injection)
 
-    def start_target_scan(self, path: str) -> dict[str, Any]:
+    def start_target_scan(self, path: str, scan_prompt_injection: bool = True) -> dict[str, Any]:
         """Inicia varredura de arquivo/pasta após o baseline do SO."""
         if not self.store.is_full_os_baseline_completed()[0]:
             return {"ok": False, "error": "Complete suiteplay_start_full_system_scan first."}
@@ -99,16 +100,17 @@ class McpScanService:
         target = Path(path).expanduser()
         if target.is_symlink() or not target.exists():
             return {"ok": False, "error": "Path not found or symbolic link not allowed."}
-        return self._start([target.resolve()], full_system=False)
+        return self._start([target.resolve()], full_system=False, scan_prompt_injection=scan_prompt_injection)
 
-    def _start(self, targets: list[Path], full_system: bool) -> dict[str, Any]:
+    def _start(self, targets: list[Path], full_system: bool, scan_prompt_injection: bool = True) -> dict[str, Any]:
         if not targets:
             return {"ok": False, "error": "No accessible scan root found."}
         with self._lock:
             if self._active_id is not None:
                 return {"ok": False, "error": "A scan is already running.", "scan_id": self._active_id}
             scan_id = uuid.uuid4().hex
-            job = _ScanJob(scan_id=scan_id, full_system=full_system, targets=targets)
+            job = _ScanJob(scan_id=scan_id, full_system=full_system, targets=targets,
+                           scan_prompt_injection=scan_prompt_injection)
             self._jobs[scan_id] = job
             self._active_id = scan_id
             # Guarda apenas as três sessões mais recentes para limitar a RAM.
@@ -123,7 +125,8 @@ class McpScanService:
         try:
             scanner = SkillScanner(
                 rule_store=self.store,
-                config=ScanConfig(full_system_mode=job.full_system, auto_freeze_suspicious=False),
+                config=ScanConfig(full_system_mode=job.full_system, auto_freeze_suspicious=False,
+                                  scan_prompt_injection=job.scan_prompt_injection),
             )
 
             def on_discovery(count: int, _stats: object, _path: str) -> None:
@@ -251,14 +254,14 @@ def create_mcp_server(data_dir: Optional[Path] = None):
         return service.watch_alerts(limit)
 
     @server.tool()
-    def suiteplay_start_full_system_scan() -> dict[str, Any]:
+    def suiteplay_start_full_system_scan(scan_prompt_injection: bool = True) -> dict[str, Any]:
         """Start a background system audit without moving files. Poll the scan ID for progress."""
-        return service.start_full_system_scan()
+        return service.start_full_system_scan(scan_prompt_injection=scan_prompt_injection)
 
     @server.tool()
-    def suiteplay_start_target_scan(path: str) -> dict[str, Any]:
+    def suiteplay_start_target_scan(path: str, scan_prompt_injection: bool = True) -> dict[str, Any]:
         """Audit a file or folder after the baseline without moving files."""
-        return service.start_target_scan(path)
+        return service.start_target_scan(path, scan_prompt_injection=scan_prompt_injection)
 
     @server.tool()
     def suiteplay_scan_status(scan_id: str) -> dict[str, Any]:

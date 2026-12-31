@@ -15,6 +15,31 @@ from suiteplay import __donation_email__
 APP_DIR_NAME = "SuitePlay"
 
 
+def get_downloads_dir() -> Path:
+    """Return the user's Downloads folder, honoring XDG user dirs on Linux."""
+    home = Path.home()
+    if sys.platform == "linux":
+        config_home = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config")).expanduser()
+        try:
+            entries = (config_home / "user-dirs.dirs").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            entries = []
+        for entry in entries:
+            name, separator, value = entry.partition("=")
+            if separator and name.strip() == "XDG_DOWNLOAD_DIR":
+                configured = value.strip().strip('"').replace("$HOME", str(home))
+                path = Path(os.path.expandvars(configured)).expanduser()
+                if path.is_absolute():
+                    return path
+    return home / "Downloads"
+
+
+def resolve_downloads_file(raw_path: str, default_name: str) -> Path:
+    """Place a default or relative user-selected file in Downloads."""
+    destination = Path(raw_path).expanduser() if raw_path else Path(default_name)
+    return destination if destination.is_absolute() else get_downloads_dir() / destination
+
+
 def get_user_data_dir(custom_dir: Path | None = None) -> Path:
     """Retorna o diretório apropriado de dados do usuário conforme o sistema operacional.
 

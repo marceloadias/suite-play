@@ -60,7 +60,7 @@ from suiteplay.models import (
     Severity,
     create_empty_group_stats,
 )
-from suiteplay.paths import build_paypal_donation_url, get_system_scan_roots
+from suiteplay.paths import build_paypal_donation_url, get_system_scan_roots, resolve_downloads_file
 from suiteplay.reporter import export_infected_summary_table, export_report_csv, export_report_json
 from suiteplay.freezer import FreezerVault
 from suiteplay.rule_store import PLUGIN_CONSENT_TOKEN, RuleStore, normalize_link_exception
@@ -315,7 +315,11 @@ def _select_devices(available: List[Path], requested: List[str]) -> tuple[List[P
 
 
 def _live_result_line(result: FileScanResult) -> str:
-    return f"[{_result_status(result)}] {result.file_path} ({result.injection_count} injection, {result.infection_count} infection)"
+    filename = Path(result.file_path).name
+    lines = sorted({finding.line_number for finding in result.findings if finding.line_number is not None})
+    if not lines:
+        return f"{filename}:?"
+    return f"{filename}:{', '.join(str(line) for line in lines)}"
 
 
 def _build_live_dashboard(
@@ -493,6 +497,7 @@ class _InteractiveScanView:
         self.mapped = 0
         self.scanned = 0
         self.active = "Mapping files"
+        self._file_progress: tuple[str, int, int, int] | None = None
         self.alerts: List[FileScanResult] = []
         self.devices: List[_DeviceStatus] = []
         self.active_device = 0
@@ -530,6 +535,7 @@ class _InteractiveScanView:
             self.mapped = count
             self.stats = stats
             self.active = f"Mapping: {path}"
+            self._file_progress = None
         self.paint()
 
     def set_devices(self, paths: List[Path]) -> None:
@@ -542,6 +548,7 @@ class _InteractiveScanView:
             self.devices[index].phase = "Mapping"
             self.stage = 1
             self.active = f"Mapping device: {self.devices[index].path}"
+            self._file_progress = None
         self.paint(force=True)
 
     def on_device_mapping(self, count: int) -> None:
@@ -572,10 +579,22 @@ class _InteractiveScanView:
             self.stage = 2
             if self.devices:
                 self.devices[self.active_device].phase = "Scanning"
-            self.active = format_audit_progress_line(
-                path, percent, injections, infections, name_width=36,
-            )
+            self._file_progress = (path, percent, injections, infections)
         self.paint()
+
+    def _current_activity(self, width: int) -> str:
+        if self._file_progress is None:
+            return self.active
+        path, percent, injections, infections = self._file_progress
+        pct = max(0, min(100, int(percent)))
+        suffix_width = len(f" {pct:3d}% ({injections} injection {infections} infection)")
+        available = max(1, width - suffix_width - len(" ... "))
+        name_width = min(36, max(4, available - 1))
+        bar_width = max(1, available - name_width)
+        return format_audit_progress_line(
+            path, pct, injections, infections,
+            bar_width=bar_width, name_width=name_width,
+        )
 
     def on_result(self, result: FileScanResult, scanned: int, show_alert: bool = True) -> None:
         with self._lock:
@@ -646,7 +665,7 @@ class _InteractiveScanView:
                 Text(f"Suite Play | Stage {self.stage}/2", no_wrap=True),
                 Text(progress, no_wrap=True, overflow="ellipsis"),
                 Text(f"Alerts: {len(self.alerts)} | {selected}", no_wrap=True, overflow="ellipsis"),
-                Text(f"{self._SPINNER[self._frame % len(self._SPINNER)]} {self.active}", no_wrap=True, overflow="ellipsis"),
+                Text(f"{self._SPINNER[self._frame % len(self._SPINNER)]} {self._current_activity(columns - 6)}", no_wrap=True, overflow="ellipsis"),
             ), (0, 2, 0, 0)), end="")
             return output.getvalue().splitlines()
         compact = columns < 94 or rows < 24
@@ -673,12 +692,12 @@ class _InteractiveScanView:
             item = self.alerts[index]
             alert_body.append("▶ " if index == self.selected else "  ", style="bold cyan" if index == self.selected else "")
             folder_url = Path(item.file_path).absolute().parent.as_uri()
-            alert_body.append(f"[{index + 1}] {_live_result_line(item)}", style=f"bold red link {folder_url}")
+            alert_body.append(_live_result_line(item), style=f"bold red link {folder_url}")
         alert_title = (
             f"Alerts {len(self.alerts)} ({start + 1 if self.alerts else 0}-{min(start + visible_rows, len(self.alerts))}) "
             "| ↑/↓ PgUp/PgDn: scroll | O: open folder | Esc: stop"
         )
-        activity = Text(f"{self._SPINNER[self._frame % len(self._SPINNER)]} {self.active}", style="bold cyan", no_wrap=True, overflow="ellipsis")
+        activity = Text(f"{self._SPINNER[self._frame % len(self._SPINNER)]} {self._current_activity(columns - 9)}", style="bold cyan", no_wrap=True, overflow="ellipsis")
         renderer.print(Group(
             inventory,
             Padding(Panel(alert_body, title=alert_title, border_style="red", padding=(0, 1)), (0, 2, 0, 0)),
@@ -1091,7 +1110,9 @@ def cmd_scan(
     if prompt_save_table and report.files_with_alerts and not table_path and not args.csv and not args.json and sys.stdin.isatty():
         try:
             if input("Save the short findings list now? [y/N] ").strip().lower() in {"y", "yes"}:
-                table_path = input("CSV path (blank = suiteplay_table.csv): ").strip() or "suiteplay_table.csv"
+                default_path = resolve_downloads_file("", "suiteplay_table.csv")
+                entered_path = input(f"CSV path (blank = {default_path}): ").strip().strip('"')
+                table_path = str(resolve_downloads_file(entered_path, "suiteplay_table.csv"))
         except (EOFError, KeyboardInterrupt):
             pass
     if table_path:

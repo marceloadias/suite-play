@@ -10,6 +10,7 @@ from rich.markup import escape as rich_escape
 
 from suiteplay import __sponsor_url__
 from suiteplay.models import ScanReport
+from suiteplay.paths import resolve_downloads_file
 from suiteplay.reporter import export_infected_summary_table
 from suiteplay.rule_store import RuleStore
 
@@ -44,8 +45,9 @@ def run_menu(data_dir: Path | None = None, progress_log: Path | None = None) -> 
             console.print("Invalid format; no file was created.")
             return
         default_name = f"suiteplay_table_{datetime.now():%Y%m%d_%H%M%S}.{suffix}"
-        raw = ask(f"Save to [./{default_name}]: ").strip().strip('"')
-        destination = Path(raw or default_name).expanduser()
+        default_path = resolve_downloads_file("", default_name)
+        raw = ask(f"Save to [{default_path}]: ").strip().strip('"')
+        destination = resolve_downloads_file(raw, default_name)
         if destination.suffix.lower() != f".{suffix}":
             console.print(f"Use a path ending in .{suffix}.")
             return

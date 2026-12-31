@@ -12,6 +12,34 @@ from suiteplay.rule_store import RuleStore
 from suiteplay.scanner import SkillScanner
 
 
+def test_downloads_dir_uses_xdg_setting_on_linux(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    config = tmp_path / ".config"
+    config.mkdir()
+    (config / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Meus Downloads"\n', encoding="utf-8")
+    assert paths.get_downloads_dir() == tmp_path / "Meus Downloads"
+
+
+def test_downloads_dir_defaults_to_home_on_macos(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(paths.sys, "platform", "darwin")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert paths.get_downloads_dir() == tmp_path / "Downloads"
+
+
+def test_downloads_dir_defaults_to_home_on_windows(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(paths.sys, "platform", "win32")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert paths.get_downloads_dir() == tmp_path / "Downloads"
+
+
+def test_report_destination_uses_downloads_for_relative_names(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(paths, "get_downloads_dir", lambda: tmp_path / "Downloads")
+    assert paths.resolve_downloads_file("", "report.csv") == tmp_path / "Downloads" / "report.csv"
+    assert paths.resolve_downloads_file("report.json", "report.csv") == tmp_path / "Downloads" / "report.json"
+    assert paths.resolve_downloads_file(str(tmp_path / "chosen.csv"), "report.csv") == tmp_path / "chosen.csv"
+
+
 def test_selected_device_is_scanned_alone_and_does_not_unlock_baseline(tmp_path: Path, monkeypatch, capsys) -> None:
     first = tmp_path / "drive_a"
     second = tmp_path / "drive_b"
